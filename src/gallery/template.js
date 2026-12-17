@@ -6,6 +6,7 @@ import { pascal } from "../generators/code.js";
 import { animationPrompt } from "../generators/motion-prompt.js";
 import { BUTTON_ROLES } from "./button-classes.js";
 import { assignReleases } from "./releases.js";
+import { facetsOf, stories, vibes } from "./facets.js";
 import { FREE_IDS } from "../site/free.js";
 import { posthogSnippet } from "../site/analytics.js";
 import { gallerySeo, jsonLd, siteHead, SITE_URL } from "../site/seo.js";
@@ -28,6 +29,7 @@ const MOTION_DEFS = [
   { id: "text-scrub", label: "Text scrub", test: (_spec, _has, is) => is("data-blok-split", "scrub") },
   { id: "scramble", label: "Scramble", test: (_spec, has) => has("data-blok-scramble") },
   { id: "depth", label: "Depth", test: (_spec, has) => has("data-blok-depth") },
+  { id: "vertical-reel", label: "Vertical reel", test: (_spec, _has, is) => is("data-blok-scroll", "vertical-reel") },
   { id: "pointer", label: "Pointer parallax", test: (_spec, has) => has("data-blok-pointer") },
   { id: "zoom", label: "Zoom", test: (_spec, _has, is) => is("data-blok-scroll", "zoom") },
   { id: "expand-media", label: "Expand media", test: (_spec, has) => has("data-blok-expand-media") },
@@ -56,6 +58,8 @@ const MOTION_DEFS = [
   { id: "dropdown", label: "Dropdown", test: (_spec, has) => has("data-blok-drops") },
   { id: "peek", label: "Card peek", test: (_spec, has) => has("data-blok-peek") },
   { id: "slider", label: "Slider", test: (_spec, has) => has("data-blok-slider") },
+  { id: "stage-slider", label: "Stage slider", test: (_spec, has) => has("data-blok-stage") },
+  { id: "drop-slider", label: "Descending slider", test: (_spec, has) => has("data-blok-drop-slider") },
   { id: "split-word", label: "Split word", test: (_spec, has) => has("data-blok-open") },
   { id: "scroll-steps", label: "Scroll steps", test: (_spec, has) => has("data-blok-steps") },
   { id: "columns", label: "Columns", test: (_spec, has) => has("data-blok-columns") },
@@ -162,6 +166,7 @@ function categoryRank(category) {
 function sortWithinCollection(a, b) {
   const byType = categoryRank(a.category) - categoryRank(b.category);
   if (byType) return byType;
+  if (a.order !== b.order) return a.order - b.order;
   return a.id.localeCompare(b.id);
 }
 
@@ -201,6 +206,7 @@ export function renderGallery({ specs, config, frameworks, previewCss, previews,
       id: spec.id,
       name: spec.name,
       description: spec.description,
+      ...facetsOf(spec),
       category: spec.category,
       categoryLabel: categoryLabel(spec.category),
       collection: spec.collection || "marketing",
@@ -209,8 +215,10 @@ export function renderGallery({ specs, config, frameworks, previewCss, previews,
   });
   const categories = [];
   for (const item of catalog) {
-    if (!categories.some((c) => c.id === item.category)) categories.push({ id: item.category, label: item.categoryLabel });
+    if (!categories.some((c) => c.id === item.type)) categories.push({ id: item.type, label: categoryLabel(item.type) });
   }
+  categories.sort((a, b) => a.label.localeCompare(b.label));
+  const options = labels => Object.entries(labels).map(([id, label]) => ({ id, label }));
   const motions = MOTION_DEFS.filter((def) => catalog.some((item) => item.motion.some((m) => m.id === def.id))).map(({ id, label }) => ({ id, label }));
   const collections = [
     { id: "marketing", label: "Marketing" },
@@ -236,13 +244,13 @@ export function renderGallery({ specs, config, frameworks, previewCss, previews,
       .join("");
 
   const card = (item) => `
-      <article class="g-card" data-id="${esc(item.id)}" data-category="${esc(item.category)}" data-collection="${esc(item.collection)}" data-motion="${esc(item.motion.map((m) => m.id).join(" "))}"${releaseOf.has(item.id) ? ` data-release="${esc(releaseOf.get(item.id))}"` : ""} data-search="${esc([item.name, item.id, item.description, item.category, item.categoryLabel, item.collection, ...item.motion.flatMap((m) => [m.id, m.label])].join(" ").toLowerCase())}">
+      <article class="g-card" data-id="${esc(item.id)}" data-category="${esc(item.type)}" data-vibe="${esc(item.vibes.join(" "))}" data-story="${item.story || ""}" data-collection="${esc(item.collection)}" data-motion="${esc(item.motion.map((m) => m.id).join(" "))}"${releaseOf.has(item.id) ? ` data-release="${esc(releaseOf.get(item.id))}"` : ""} data-search="${esc([item.name, item.id, item.description, item.category, item.type, ...item.vibes, stories[item.story], item.setName, item.collection, ...item.motion.flatMap((m) => [m.id, m.label])].join(" ").toLowerCase())}">
         <a class="g-card-open" href="#${esc(item.id)}" aria-label="Open ${esc(item.name)}">
           <div class="g-specimen" aria-hidden="true"><iframe class="g-specimen-frame" width="${SPECIMEN_WIDTH}" height="${SPECIMEN_HEIGHT}" tabindex="-1" scrolling="no" loading="lazy" title="" src="./specimens/${esc(item.id)}.html"></iframe></div>
           <div class="g-card-meta">
             <h2>${esc(item.name)}</h2>
             <span class="g-free${free.has(item.id) ? "" : " g-free-paid"}">${free.has(item.id) ? "Free" : "Full library"}</span>
-            <span class="g-id">${esc(item.id)}</span>
+            <span class="g-id">${esc(item.id)}${item.setName ? ` · ${esc(item.setName)}` : ""}</span>
             <p class="g-desc">${esc(item.description)}</p>
             ${item.motion.length ? `<ul class="g-tags">${item.motion.map((m) => `<li class="g-tag">${esc(m.label)}</li>`).join("")}</ul>` : ""}
             <span class="g-btn g-open">Open</span>
@@ -342,7 +350,7 @@ ${jsonLd({
   }
   .g-filters {
     display: flex; flex-direction: column; align-items: stretch;
-    gap: 8px; padding: 8px 16px 10px;
+    gap: 10px; padding: 10px 16px 14px;
   }
   #g-clear { align-self: flex-start; }
   .g-filter { display: flex; flex-wrap: nowrap; align-items: center; gap: 8px; min-width: 0; overflow-x: auto; scrollbar-width: none; }
@@ -353,10 +361,31 @@ ${jsonLd({
   .g-filter::-webkit-scrollbar { display: none; }
   .g-filter-label { flex: none; font-size: 11px; font-weight: 600; color: var(--g-muted); margin-right: 4px; }
   .g-filter-wrap { flex-wrap: wrap; overflow: visible; }
-  .g-filter-tools { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 10px; }
-  .g-menu { position: relative; }
+  .g-filter-tools { position: relative; display: flex; flex-wrap: wrap; align-items: center; gap: 8px 10px; }
+  .g-menu { position: static; }
+  .g-menu > button::after { content: ""; display: inline-block; margin: 0 2px 3px 10px; width: 5px; height: 5px; border: solid currentColor; border-width: 0 1px 1px 0; transform: rotate(45deg); }
+  .g-menu > button[aria-expanded=true]::after { transform: rotate(225deg); margin-bottom: 0; }
+  .g-facets { display: flex; align-items: baseline; gap: 14px; }
+  .g-facets .g-filter-label { width: 36px; font-size: 12px; }
+  .g-facets .g-chip { min-height: 32px; font-size: 13px; padding: 4px 13px; }
+  #g-story .g-chip { font-size: 12px; min-height: 29px; }
+  .g-menu-panel .g-chip { min-height: 32px; }
+  .g-menu-panel .g-filter + .g-filter { margin-top: 12px; }
+  .g-menu-panel .g-filter-label { width: 100%; }
+  .g-filters #g-clear { border: 0; text-decoration: underline; text-underline-offset: 3px; }
+  .g-filters .g-page-head { justify-content: space-between; }
+  .g-filters .g-count { margin-right: auto; }
+  #g-catalog.is-focused .g-group-title { display: none; }
+  @media(max-width: 799px) {
+    .g-sticky:has(#g-filters:not([hidden])) { position: relative; }
+    .g-facets { gap: 5px; }
+    .g-facets .g-chip { padding: 5px 9px; }
+    .g-filters .g-scope-note { display: none; }
+    .g-filter-tools { gap: 6px; }
+    .g-filters .g-btn { font-size: 12px; }
+  }
   .g-menu-panel {
-    position: absolute; z-index: 40; top: calc(100% + 8px); left: 0; width: min(560px, calc(100vw - 32px));
+    position: absolute; z-index: 40; top: calc(100% + 8px); left: 0; width: min(610px, 100%); max-height: 42vh; overflow: auto;
     background: var(--g-panel); border: 1px solid var(--g-line); border-radius: 12px; padding: 12px;
     box-shadow: 0 12px 40px rgba(20, 20, 20, 0.12);
   }
@@ -488,34 +517,44 @@ ${posthogSnippet()}
   <div class="g-page-head">
     <h1>Components</h1>
     <p class="g-count" id="g-count" aria-live="polite"></p>
-    <p class="g-scope-note">Webflow components you can paste with your classes. Free sections copy today. Compare to Relume and Flowbase on <a href="/compare">Compare</a>. The full library is <a href="/pricing#library">on the list</a>.</p>
+    <button type="button" class="g-btn" id="g-clear" hidden>Clear all</button>
+    <p class="g-scope-note"><a href="/compare">Compare</a> · <a href="/pricing#library">Full library</a></p>
   </div>
-  <div class="g-filter" role="group" aria-labelledby="g-release-label">
-    <span class="g-filter-label" id="g-release-label">Release</span>
-    ${chips("release", [...releases].reverse().map(({ id, label }) => ({ id, label })))}
+  <div class="g-facets">
+    <span class="g-filter-label" id="g-vibe-label">Vibe</span>
+    <div class="g-filter g-filter-wrap" role="group" aria-labelledby="g-vibe-label">${chips("vibe", options(vibes))}</div>
   </div>
-  <div class="g-filter" role="group" aria-labelledby="g-collection-label">
-    <span class="g-filter-label" id="g-collection-label">Collection</span>
-    ${chips("collection", collections)}
+  <div class="g-facets" id="g-story" hidden>
+    <span class="g-filter-label" id="g-story-label">Story</span>
+    <div class="g-filter g-filter-wrap" role="group" aria-labelledby="g-story-label">${chips("story", options(stories))}</div>
   </div>
   <div class="g-filter-tools">
     <div class="g-menu">
-      <button type="button" class="g-btn" id="g-category-open" aria-expanded="false" aria-controls="g-category-panel">Category</button>
+      <button type="button" class="g-btn" id="g-category-open" aria-expanded="false" aria-controls="g-category-panel">Section type</button>
       <div class="g-menu-panel" id="g-category-panel" hidden>
-        <div class="g-filter g-filter-wrap" role="group" aria-label="Category">${chips("category", categories)}</div>
+        <div class="g-filter g-filter-wrap" role="group" aria-label="Section type">${chips("category", categories)}</div>
       </div>
     </div>
-    <div class="g-picked" id="g-category-picked"></div>
     <div class="g-menu">
       <button type="button" class="g-btn" id="g-motion-open" aria-expanded="false" aria-controls="g-motion-panel">Motion</button>
       <div class="g-menu-panel" id="g-motion-panel" hidden>
         <div class="g-filter g-filter-wrap" role="group" aria-label="Motion">${chips("motion", motions)}</div>
       </div>
     </div>
-    <div class="g-picked" id="g-motion-picked"></div>
+    <div class="g-menu">
+      <button type="button" class="g-btn" id="g-more-open" aria-expanded="false" aria-controls="g-more-panel">More</button>
+      <div class="g-menu-panel" id="g-more-panel" hidden>
+        <div class="g-filter g-filter-wrap" role="group" aria-label="Release">
+          <span class="g-filter-label">Release</span>${chips("release", [...releases].reverse())}
+        </div>
+        <div class="g-filter g-filter-wrap" role="group" aria-label="Collection">
+          <span class="g-filter-label">Collection</span>${chips("collection", collections)}
+        </div>
+        <p class="g-scope-note">Class system and output change what you copy, not what you see.</p>
+      </div>
+    </div>
+    ${["category", "motion", "release", "collection"].map(group => `<div class="g-picked" id="g-${group}-picked"></div>`).join("")}
   </div>
-  <button type="button" class="g-btn" id="g-clear" hidden>Clear search and filters</button>
-  <p class="g-scope-note">Class system and output change what you copy. They do not hide components, because every component ships to every output.</p>
 </div>
 <div class="g-detail-top" id="g-detail-top" hidden>
   <a class="g-back" href="./" id="g-back">
@@ -540,7 +579,7 @@ ${posthogSnippet()}
       ${groups}
     </div>
     <div class="g-empty" id="g-empty" hidden>
-      <p>No components match. Clear the search, or the release, collection, category, and motion filters.</p>
+      <p>No components match. Try a different vibe or remove a filter.</p>
       <button type="button" class="g-btn" id="g-empty-clear">Clear search and filters</button>
     </div>
   </div>
@@ -800,26 +839,40 @@ ${buttonRuntime}
     });
   }
   function filtered() {
-    return !!(search.value.trim() || selected("release").length || selected("collection").length || selected("category").length || selected("motion").length);
+    return !!(search.value.trim() || selected("vibe").length || selected("story").length || selected("release").length || selected("collection").length || selected("category").length || selected("motion").length);
   }
   function apply() {
+    var vibes = selected("vibe");
+    var stories = selected("story");
+    document.getElementById("g-story").hidden = vibes.indexOf("editorial") === -1;
+    catalog.classList.toggle("is-focused", vibes.length > 0);
     var q = search.value.trim().toLowerCase();
     var release = selected("release");
     var collections = selected("collection");
     var cats = selected("category");
     var motions = selected("motion");
     var shown = 0;
+    var types = new Set(), effects = new Set();
     document.querySelectorAll(".g-card").forEach(function (card) {
       var ok = !q || card.dataset.search.indexOf(q) !== -1;
+      if (ok && vibes.length) ok = vibes.some(function (v) { return card.dataset.vibe.split(" ").includes(v); });
+      if (ok && stories.length) ok = stories.includes(card.dataset.story);
       if (ok && release.length && release.indexOf(card.dataset.release || "") === -1) ok = false;
       if (ok && collections.length && collections.indexOf(card.dataset.collection || "marketing") === -1) ok = false;
-      if (ok && cats.length && cats.indexOf(card.dataset.category) === -1) ok = false;
-      if (ok && motions.length) {
-        var tags = (card.dataset.motion || "").split(" ").filter(Boolean);
-        if (!motions.some(function (m) { return tags.indexOf(m) !== -1; })) ok = false;
+      if (ok) {
+        var tags = card.dataset.motion.split(" ").filter(Boolean);
+        var typeMatches = !cats.length || cats.includes(card.dataset.category);
+        var motionMatches = !motions.length || motions.some(function (m) { return tags.includes(m); });
+        if (motionMatches) types.add(card.dataset.category);
+        if (typeMatches) tags.forEach(function (tag) { effects.add(tag); });
+        ok = typeMatches && motionMatches;
       }
       card.hidden = !ok;
       if (ok) shown++;
+    });
+    filters.querySelectorAll('[data-filter="category"], [data-filter="motion"]').forEach(function (btn) {
+      var options = btn.dataset.filter === "motion" ? effects : types;
+      btn.hidden = !!btn.dataset.value && !options.has(btn.dataset.value) && btn.getAttribute("aria-pressed") !== "true";
     });
     document.querySelectorAll(".g-group").forEach(function (group) {
       group.hidden = !group.querySelector(".g-card:not([hidden])");
@@ -833,7 +886,7 @@ ${buttonRuntime}
     renderPicked();
   }
   function renderPicked() {
-    [["category", "g-category-picked"], ["motion", "g-motion-picked"]].forEach(function (pair) {
+    [["category", "g-category-picked"], ["motion", "g-motion-picked"], ["release", "g-release-picked"], ["collection", "g-collection-picked"]].forEach(function (pair) {
       var host = document.getElementById(pair[1]);
       host.replaceChildren();
       selected(pair[0]).forEach(function (value) {
@@ -854,6 +907,8 @@ ${buttonRuntime}
   }
   function urlFor(id) {
     var params = new URLSearchParams();
+    if (selected("vibe").length) params.set("vibe", selected("vibe").join(","));
+    if (selected("story").length) params.set("story", selected("story").join(","));
     if (search.value.trim()) params.set("q", search.value.trim());
     var release = selected("release");
     var collections = selected("collection");
@@ -1013,6 +1068,8 @@ ${buttonRuntime}
   }
   function clearFind() {
     search.value = "";
+    setPressed("vibe", []);
+    setPressed("story", []);
     setPressed("release", []);
     setPressed("collection", []);
     setPressed("category", []);
@@ -1026,7 +1083,13 @@ ${buttonRuntime}
     search.value = params.get("q") || "";
     setPressed("release", known("release", (params.get("release") || "").split(",").filter(Boolean)));
     setPressed("collection", known("collection", (params.get("collection") || "").split(",").filter(Boolean)));
-    setPressed("category", known("category", (params.get("category") || "").split(",").filter(Boolean)));
+    var categories = (params.get("category") || "").split(",").filter(Boolean);
+    var vibes = known("vibe", (params.get("vibe") || "").split(",").filter(Boolean));
+    var stories = known("story", (params.get("story") || "").split(",").filter(Boolean));
+    if (categories.includes("editorial") || stories.length) vibes.push("editorial");
+    setPressed("vibe", vibes);
+    setPressed("story", stories);
+    setPressed("category", known("category", categories));
     setPressed("motion", known("motion", (params.get("motion") || "").split(",").filter(Boolean)));
     var fw = params.get("framework");
     if (fw && Array.prototype.some.call(framework.options, function (o) { return o.value === fw; })) framework.value = fw;
@@ -1058,7 +1121,12 @@ ${buttonRuntime}
     var btn = e.target.closest("[data-filter]");
     if (!btn) return;
     var group = btn.dataset.filter;
-    if (btn.dataset.value === "") setPressed(group, []);
+    if (group === "vibe") {
+      var active = btn.getAttribute("aria-pressed") === "true";
+      setPressed("vibe", active || !btn.dataset.value ? [] : [btn.dataset.value]);
+      setPressed("story", []);
+    }
+    else if (btn.dataset.value === "") setPressed(group, []);
     else {
       var values = selected(group);
       var index = values.indexOf(btn.dataset.value);
@@ -1072,6 +1140,7 @@ ${buttonRuntime}
   var menus = [
     { open: document.getElementById("g-category-open"), panel: document.getElementById("g-category-panel") },
     { open: document.getElementById("g-motion-open"), panel: document.getElementById("g-motion-panel") },
+    { open: document.getElementById("g-more-open"), panel: document.getElementById("g-more-panel") },
   ];
   function closeMenus(except) {
     menus.forEach(function (menu) {
@@ -1211,6 +1280,7 @@ ${buttonRuntime}
   });
   document.addEventListener("keydown", function (e) {
     if (e.key === "Escape" && menus.some(function (menu) { return !menu.panel.hidden; })) {
+      menus.find(function (menu) { return !menu.panel.hidden; }).open.focus();
       closeMenus();
       return;
     }

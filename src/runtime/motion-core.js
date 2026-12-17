@@ -78,6 +78,9 @@
 //                                                              hover on a fine pointer, click otherwise; arrow keys move a level
 //   data-blok-peek > data-blok-peek-card > data-blok-peek-media
 //                                                              the card under the pointer reveals its media; the first starts open
+//   data-blok-stage > data-blok-stage-slide > [data-blok-stage-bg, data-blok-stage-fg, data-blok-stage-copy]
+//     [data-blok-stage-prev, data-blok-stage-next, data-blok-stage-go, data-blok-stage-count]
+//                                                              dual-layer curtain-wipe editorial slider
 function createBloksetMotion(gsap, ScrollTrigger) {
   if (!gsap || typeof window === "undefined") return { init() {} };
   if (ScrollTrigger) gsap.registerPlugin(ScrollTrigger);
@@ -96,9 +99,12 @@ function createBloksetMotion(gsap, ScrollTrigger) {
   function enter(el) {
     const p = presets[el.dataset.blokEnter];
     if (!p || reduced()) return;
-    const to = { ...p.to, delay: parseFloat(el.dataset.blokDelay || "0") };
+    const editorial = el.closest('[data-blok-pace="editorial"]');
+    const delay = parseFloat(el.dataset.blokDelay || "0");
+    const to = { ...p.to, delay: editorial ? Math.min(delay, 0.18) : delay };
+    if (editorial) to.duration = 0.56;
     if (ScrollTrigger) to.scrollTrigger = { trigger: el, start: "top 90%", once: true };
-    gsap.fromTo(el, p.from, to);
+    gsap.fromTo(el, editorial && p.from.y ? { ...p.from, y: 14 } : p.from, to);
   }
 
   function parallax(el) {
@@ -336,6 +342,19 @@ function createBloksetMotion(gsap, ScrollTrigger) {
     });
   }
 
+  // The flex-centred strip has half its excess height on either side of the aperture.
+  function verticalReel(track) {
+    if (!ScrollTrigger) return;
+    const frame = track.parentElement;
+    gsap.matchMedia().add("(prefers-reduced-motion: no-preference)", () => {
+      const edge = () => Math.max(0, (track.offsetHeight - frame.clientHeight) / 2);
+      gsap.fromTo(track, { y: edge }, {
+        y: () => -edge(), ease: "none",
+        scrollTrigger: { trigger: frame, start: "top 82%", end: "bottom 18%", scrub: 0.4, invalidateOnRefresh: true },
+      });
+    });
+  }
+
   function pointer(root) {
     if (reduced() || !window.matchMedia("(hover: hover) and (pointer: fine)").matches) return;
     const movers = q(root, "[data-blok-pointer-layer]").map((layer) => {
@@ -359,7 +378,7 @@ function createBloksetMotion(gsap, ScrollTrigger) {
   function zoom(el) {
     if (!ScrollTrigger || reduced()) return;
     gsap.set(el, { transformOrigin: "50% 50%" });
-    gsap.fromTo(el, { scale: 1.25 }, {
+    gsap.fromTo(el, { scale: el.hasAttribute("data-blok-subtle") ? 1.1 : 1.25 }, {
       scale: 1, ease: "none",
       scrollTrigger: { trigger: el.closest("section") || el, start: "top bottom", end: "bottom top", scrub: true },
     });
@@ -425,7 +444,7 @@ function createBloksetMotion(gsap, ScrollTrigger) {
   function clipReveal(el) {
     if (reduced()) return;
     gsap.fromTo(el, { clipPath: "inset(100% 0% 0% 0%)" }, {
-      clipPath: "inset(0% 0% 0% 0%)", duration: 1.3, ease: "power4.inOut", delay: parseFloat(el.dataset.blokDelay || "0"),
+      clipPath: "inset(0% 0% 0% 0%)", duration: el.hasAttribute("data-blok-subtle") ? 0.78 : 1.3, ease: "power4.inOut", delay: parseFloat(el.dataset.blokDelay || "0"),
       scrollTrigger: ScrollTrigger ? { trigger: el, start: "top 90%", once: true } : undefined,
     });
   }
@@ -444,9 +463,11 @@ function createBloksetMotion(gsap, ScrollTrigger) {
       last = { x, y };
       const it = items[i++ % items.length];
       gsap.killTweensOf(it);
-      gsap.set(it, { x, y, zIndex: z++, autoAlpha: 1, scale: 0.6, rotate: gsap.utils.random(-8, 8) });
-      gsap.to(it, { scale: 1, duration: 0.5, ease: "power3.out" });
-      gsap.to(it, { autoAlpha: 0, scale: 0.9, duration: 0.6, delay: 0.7, ease: "power2.in" });
+      // Start fully transparent and fade in with the same ease as the scale, so nothing pops on.
+      gsap.set(it, { x, y, zIndex: z++, autoAlpha: 0, scale: 0.8, rotate: gsap.utils.random(-8, 8) });
+      gsap.to(it, { autoAlpha: 1, scale: 1, duration: 0.45, ease: "power2.out" });
+      // Hold, then fade out gently. A sine ease starts and ends softly; power2.in dropped off abruptly.
+      gsap.to(it, { autoAlpha: 0, scale: 0.94, duration: 0.9, delay: 0.6, ease: "sine.inOut" });
     });
   }
 
@@ -641,28 +662,40 @@ function createBloksetMotion(gsap, ScrollTrigger) {
   }
 
   function fadeSwap(img, src, alt) {
-    if (!img || !src || img.getAttribute("src") === src) return;
+    if (!img || !src) return;
+    gsap.killTweensOf(img, "opacity");
+    if (img.getAttribute("src") === src) { gsap.set(img, { opacity: 1 }); return; }
     const apply = () => { img.src = src; if (alt != null) img.alt = alt; };
-    if (reduced()) { apply(); return; }
+    if (reduced()) { apply(); gsap.set(img, { opacity: 1 }); return; }
     gsap.to(img, { opacity: 0, duration: 0.18, overwrite: true, onComplete: () => { apply(); gsap.to(img, { opacity: 1, duration: 0.28, overwrite: true }); } });
   }
 
   function tabs(root) {
     const triggers = q(root, "[data-blok-tab]");
     const panels = q(root, "[data-blok-tab-panel]");
+    const sun = root.querySelector("[data-blok-sun]");
+    const phase = { t: 0.5 };
     const show = (index, animate) => {
+      const duration = animate && !reduced() ? 0.32 : 0;
+      if (sun) gsap.to(phase, { t: 0.08 + 0.84 * index / Math.max(1, triggers.length - 1), duration, overwrite: true, onUpdate: () => {
+        const angle = Math.PI * phase.t;
+        sun.style.left = 50 - 40 * Math.cos(angle) + "%";
+        sun.style.top = 100 - 76 * Math.sin(angle) + "%";
+      } });
       triggers.forEach((tab, i) => {
         tab.setAttribute("aria-pressed", String(i === index));
-        gsap.to(tab, { opacity: i === index ? 1 : 0.45, duration: animate && !reduced() ? 0.25 : 0, overwrite: true });
+        gsap.to(tab, { opacity: i === index ? 1 : 0.75, duration, overwrite: true });
       });
       panels.forEach((panel, i) => {
         const on = i === index;
         panel.hidden = !on;
-        if (on && animate && !reduced()) gsap.fromTo(panel, { opacity: 0, y: 10 }, { opacity: 1, y: 0, duration: 0.4, ease: "power3.out", overwrite: true });
+        panel.style.display = on ? "" : "none";
+        if (on && duration) gsap.fromTo(panel, { opacity: 0, y: 8 }, { opacity: 1, y: 0, duration, ease: "power3.out", overwrite: true });
+        else gsap.set(panel, { opacity: 1, y: 0, overwrite: true });
       });
     };
     triggers.forEach((tab, i) => pressable(tab, () => show(i, true)));
-    show(0, false);
+    show(sun ? 1 : 0, false);
   }
 
   function carousel(root) {
@@ -782,18 +815,39 @@ function createBloksetMotion(gsap, ScrollTrigger) {
     const caption = root.querySelector("[data-blok-lightbox-caption]");
     const close = root.querySelector("[data-blok-lightbox-close]");
     if (!dialog || !img) return;
-    const shut = () => { dialog.hidden = true; };
+    const display = dialog.style.display;
+    let opener;
+    const shut = () => {
+      dialog.hidden = true;
+      dialog.style.display = "none";
+      if (opener) opener.focus({ preventScroll: true });
+    };
+    shut();
     const open = (item) => {
       const source = item.querySelector("img");
       if (!source) return;
       img.src = source.currentSrc || source.src;
       img.alt = source.alt;
       if (caption) caption.textContent = item.dataset.blokCaption || source.alt;
+      opener = item;
       dialog.hidden = false;
+      dialog.style.display = display;
+      dialog.setAttribute("role", "dialog");
+      dialog.setAttribute("aria-modal", "true");
+      if (!dialog.hasAttribute("aria-label")) dialog.setAttribute("aria-label", img.alt || "Image preview");
+      if (close) close.focus({ preventScroll: true });
       if (!reduced()) gsap.fromTo(dialog, { opacity: 0 }, { opacity: 1, duration: 0.3, overwrite: true });
     };
     root.querySelectorAll("[data-blok-lightbox-item]").forEach((item) => pressable(item, () => open(item)));
     pressable(close, shut);
+    dialog.addEventListener("keydown", e => {
+      if (e.key !== "Tab") return;
+      const controls = q(dialog, 'a[href],button:not([disabled]),[tabindex="0"]').filter(el => el.getClientRects().length);
+      const first = controls[0], last = controls[controls.length - 1];
+      if (first && document.activeElement === (e.shiftKey ? first : last)) {
+        e.preventDefault(); (e.shiftKey ? last : first).focus();
+      }
+    });
     dialog.addEventListener("click", (e) => { if (e.target === dialog) shut(); });
     document.addEventListener("keydown", (e) => { if (e.key === "Escape" && !dialog.hidden) shut(); });
   }
@@ -1010,7 +1064,20 @@ function createBloksetMotion(gsap, ScrollTrigger) {
   }
 
   function meters(root) {
-    root.querySelectorAll("[data-blok-meter]").forEach((bar) => {
+    const bars = q(root, "[data-blok-meter]");
+    if (root.dataset.blokMeters === "equalizer") {
+      if (!bars.length || !ScrollTrigger) return;
+      gsap.matchMedia().add("(prefers-reduced-motion: no-preference)", () => {
+        const riff = gsap.timeline({ scrollTrigger: { trigger: root, start: "top 92%", once: true } });
+        riff.fromTo(bars, { scaleY: 0, transformOrigin: "50% 100%" }, {
+          scaleY: 1, duration: 0.36, ease: "power3.out", stagger: 0.016,
+        }).to(bars, {
+          scaleY: i => 0.3 + (i * 3 % 7) * 0.08, duration: 0.16, stagger: 0.012, ease: "sine.inOut",
+        }).to(bars, { scaleY: 1, duration: 0.35, stagger: 0.01, ease: "power2.out" });
+      });
+      return;
+    }
+    bars.forEach((bar) => {
       const value = Math.max(0, Math.min(100, parseFloat(bar.dataset.blokValue) || 0)) / 100;
       gsap.set(bar, { transformOrigin: "0% 50%" });
       if (reduced() || !ScrollTrigger) { gsap.set(bar, { scaleX: value }); return; }
@@ -1403,6 +1470,116 @@ function createBloksetMotion(gsap, ScrollTrigger) {
 
   /* saas:end */
 
+  function stage(root) {
+    const slides = q(root, "[data-blok-stage-slide]");
+    const gos = q(root, "[data-blok-stage-go]");
+    const count = root.querySelector("[data-blok-stage-count]");
+    if (slides.length < 2) {
+      q(root, "[data-blok-stage-prev],[data-blok-stage-next],[data-blok-stage-go]").forEach(el => el.style.display = "none");
+      if (count) count.textContent = slides.length ? "01 / 01" : "";
+      return;
+    }
+    let idx = 0, startX = 0, down = false, timeline;
+    const paint = (to, anim) => {
+      const next = (to + slides.length) % slides.length;
+      if (anim && next === idx) return;
+      const prev = slides[idx];
+      if (timeline) timeline.kill();
+      idx = next;
+      slides.forEach((s, i) => {
+        const on = i === idx;
+        s.setAttribute("aria-hidden", String(!on));
+        s.inert = !on;
+        s.style.pointerEvents = on ? "auto" : "none";
+        s.style.zIndex = on ? "3" : s === prev && anim ? "2" : "1";
+        if (!on && !(s === prev && anim)) gsap.set(s, { autoAlpha: 0 });
+      });
+      const cur = slides[idx];
+      const bg = cur.querySelector("[data-blok-stage-bg]");
+      const fg = cur.querySelector("[data-blok-stage-fg]");
+      const cp = cur.querySelector("[data-blok-stage-copy]");
+      gsap.set(cur, { autoAlpha: 1 });
+      if (!anim || reduced()) {
+        if (bg) gsap.set(bg, { clipPath: "inset(0 0% 0 0)", scale: 1 });
+        if (fg) gsap.set(fg, { y: 0, autoAlpha: 1 });
+        if (cp) gsap.set(cp, { y: 0, autoAlpha: 1 });
+        if (prev && prev !== cur) gsap.set(prev, { autoAlpha: 0 });
+      } else {
+        // The plates share a wipe; the captions take turns. A new input owns the whole sequence.
+        timeline = gsap.timeline();
+        const oldCopy = prev.querySelector("[data-blok-stage-copy]");
+        if (oldCopy) timeline.to(oldCopy, { autoAlpha: 0, y: -5, duration: 0.1 }, 0);
+        if (cp) timeline.fromTo(cp, { autoAlpha: 0, y: 8 }, { autoAlpha: 1, y: 0, duration: 0.28, ease: "power3.out" }, 0.11);
+        if (bg) timeline.fromTo(bg, { clipPath: "inset(0 100% 0 0)", scale: 1.04 }, { clipPath: "inset(0 0% 0 0)", scale: 1, duration: 0.68, ease: "power3.inOut" }, 0);
+        if (fg) timeline.fromTo(fg, { y: 20, autoAlpha: 0 }, { y: 0, autoAlpha: 1, duration: 0.42, ease: "power3.out" }, 0.12);
+        timeline.set(prev, { autoAlpha: 0 }, 0.68);
+      }
+      gos.forEach((el, i) => { el.setAttribute("aria-current", String(i === idx)); gsap.to(el, { opacity: i === idx ? 1 : 0.42, duration: anim && !reduced() ? 0.25 : 0 }); });
+      if (count) count.textContent = String(idx + 1).padStart(2, "0") + " / " + String(slides.length).padStart(2, "0");
+    };
+    pressable(root.querySelector("[data-blok-stage-prev]"), () => paint(idx - 1, true));
+    pressable(root.querySelector("[data-blok-stage-next]"), () => paint(idx + 1, true));
+    gos.forEach((el, i) => pressable(el, () => paint(i, true)));
+    root.tabIndex = 0;
+    root.addEventListener("keydown", (e) => { if (e.key === "ArrowRight") paint(idx + 1, true); else if (e.key === "ArrowLeft") paint(idx - 1, true); });
+    root.addEventListener("pointerdown", (e) => { if (e.pointerType !== "mouse" || e.button === 0) { down = true; startX = e.clientX; } });
+    root.addEventListener("pointerup", (e) => { if (!down) return; down = false; const dx = e.clientX - startX; if (Math.abs(dx) > 48) paint(idx + (dx < 0 ? 1 : -1), true); });
+    root.addEventListener("pointercancel", () => { down = false; });
+    paint(0, false);
+  }
+
+  // Three real plates, not cloned slides. The outside neighbour changes edges behind the wipe.
+  function dropSlider(root) {
+    const cards = q(root, "[data-blok-drop-slide]");
+    if (cards.length !== 3) return;
+    const stage = cards[0].parentElement;
+    const captions = cards.map(card => card.querySelector("[data-blok-drop-caption]"));
+    const count = root.querySelector("[data-blok-drop-slider-count]");
+    let index = 0, down;
+    const paint = (dir) => {
+      const width = stage.clientWidth;
+      if (!width) return;
+      const span = 100 * cards[0].getBoundingClientRect().width / width;
+      const centre = (100 - span) / 2;
+      const animate = dir && !reduced();
+      index = (index + dir + 3) % 3;
+      cards.forEach((card, i) => {
+        const slot = (i - index + 4) % 3 - 1, active = slot === 0;
+        const left = centre + slot * (span + 1.5);
+        const cp = captions[i];
+        gsap.killTweensOf(card);
+        // The third card wraps outside the viewport instead of racing across the focal image.
+        if (animate && slot === dir) gsap.set(card, { left: (left + dir * span) + "%" });
+        gsap.to(card, { left: left + "%", height: active ? "100%" : "48%", duration: animate ? 0.78 : 0, ease: "power3.inOut", overwrite: true });
+        card.style.zIndex = active ? "2" : "1";
+        card.inert = !active;
+        card.setAttribute("aria-hidden", String(!active));
+        if (cp) {
+          gsap.killTweensOf(cp);
+          if (active && animate) gsap.fromTo(cp, { autoAlpha: 0, y: 8 }, { autoAlpha: 1, y: 0, duration: 0.28, delay: 0.38, ease: "power2.out" });
+          else gsap.set(cp, { autoAlpha: active ? 1 : 0, y: 0 });
+        }
+      });
+      if (count) count.textContent = "0" + (index + 1) + " / 03";
+    };
+    pressable(root.querySelector("[data-blok-drop-slider-prev]"), () => paint(-1));
+    pressable(root.querySelector("[data-blok-drop-slider-next]"), () => paint(1));
+    root.addEventListener("keydown", e => {
+      if (e.key !== "ArrowLeft" && e.key !== "ArrowRight") return;
+      e.preventDefault(); paint(e.key === "ArrowLeft" ? -1 : 1);
+    });
+    stage.addEventListener("pointerdown", e => { if (e.isPrimary && e.button === 0 && !e.target.closest("a")) { down = [e.clientX, e.clientY]; stage.setPointerCapture(e.pointerId); } });
+    stage.addEventListener("pointerup", e => {
+      if (!down) return;
+      const dx = e.clientX - down[0], dy = e.clientY - down[1];
+      down = null;
+      if (Math.abs(dx) > 40 && Math.abs(dx) > Math.abs(dy)) paint(dx < 0 ? 1 : -1);
+    });
+    stage.addEventListener("pointercancel", () => { down = null; });
+    window.matchMedia("(min-width: 768px)").addEventListener("change", () => paint(0));
+    paint(0);
+  }
+
   function slider(root) {
     const track = root.querySelector("[data-blok-slider-track]");
     const prev = root.querySelector("[data-blok-slider-prev]");
@@ -1522,7 +1699,6 @@ function createBloksetMotion(gsap, ScrollTrigger) {
   const mq = window.matchMedia("(min-width: 992px)");
   const wide = () => mq.matches;
 
-  /* paste-omit:start */
   // Desktop: scroll pulls two copies of one word apart. Reduced motion stacks the word over the photo.
   function openWord(r) {
     const stage = r.querySelector("[data-blok-open-stage]") || r;
@@ -1559,7 +1735,7 @@ function createBloksetMotion(gsap, ScrollTrigger) {
       fit();
       const tl = gsap.timeline({ scrollTrigger: { trigger: r, start: "top top", end: "+=90%", pin: true, scrub: true } });
       tl.to(halves[0], { xPercent: -100, ease: "none" }, 0).to(halves[1], { xPercent: 100, ease: "none" }, 0);
-      return () => tl.scrollTrigger.kill();
+      // matchMedia reverts the timeline and its ScrollTrigger together.
     });
   }
 
@@ -1592,7 +1768,7 @@ function createBloksetMotion(gsap, ScrollTrigger) {
         end: () => "+=" + Math.max(1, n - 1) * window.innerHeight * 0.85,
         onUpdate: (self) => paint(self.progress * (n - 1)),
       });
-      return () => { scroller.kill(); scroller = null; phone(); };
+      return () => { scroller = null; phone(); };
     });
     mm.add("(max-width: 991px)", phone);
   }
@@ -1606,7 +1782,15 @@ function createBloksetMotion(gsap, ScrollTrigger) {
       const dur = reduced() || !animate ? 0 : 0.45;
       items.forEach((item, i) => {
         const on = i === active, media = item.querySelector("[data-blok-columns-media]"), label = item.querySelector("[data-blok-columns-label]");
-        item.setAttribute("aria-expanded", on);
+        const trigger = item.querySelector("[data-blok-columns-trigger]");
+        (trigger || item).setAttribute("aria-expanded", on);
+        if (trigger && media) {
+          media.hidden = !on;
+          gsap.to(item, { flexGrow: wide() ? (on ? 3.5 : 1) : 0, duration: dur, overwrite: true, ease: "power3.inOut" });
+          if (on && dur) gsap.fromTo(media, { opacity: 0 }, { opacity: 1, duration: 0.28, delay: wide() ? 0.2 : 0, overwrite: true });
+          else gsap.set(media, { opacity: 1, overwrite: true });
+          return;
+        }
         if (label) label.style.writingMode = wide() && !on ? "vertical-rl" : "horizontal-tb";
         if (wide()) {
           if (media) media.style.height = "";
@@ -1620,7 +1804,9 @@ function createBloksetMotion(gsap, ScrollTrigger) {
     };
     items.forEach((item, i) => {
       const open = () => { active = i; paint(1); };
-      pressable(item, open);
+      const trigger = item.querySelector("[data-blok-columns-trigger]");
+      pressable(trigger || item, open);
+      if (trigger) return;
       item.onmouseenter = () => wide() && open();
       item.onfocusin = open;
     });
@@ -1750,7 +1936,6 @@ function createBloksetMotion(gsap, ScrollTrigger) {
     paint(null, false);
     mq.addEventListener("change", () => paint(null, false));
   }
-  /* paste-omit:end */
 
   function init(root) {
     const scope = root || document;
@@ -1759,43 +1944,46 @@ function createBloksetMotion(gsap, ScrollTrigger) {
       if (scope.matches && scope.matches(sel)) found.unshift(scope);
       return found;
     };
-    all("[data-blok-marquee]").forEach((el) => once(el, "Marquee") && marquee(el));
-    all("[data-blok-split]").forEach((el) => once(el, "Split") && split(el));
-    all("[data-blok-scramble]").forEach((el) => once(el, "Scramble") && scramble(el));
-    all("[data-blok-depth]").forEach((el) => once(el, "Depth") && depth(el));
-    all("[data-blok-pointer]").forEach((el) => once(el, "Pointer") && pointer(el));
-    all('[data-blok-scroll="zoom"]').forEach((el) => once(el, "Zoom") && zoom(el));
-    all("[data-blok-expand-media]").forEach((el) => once(el, "ExpandMedia") && expandMedia(el));
-    all("[data-blok-count]").forEach((el) => once(el, "Count") && count(el));
-    all("[data-blok-enter]").forEach((el) => once(el, "Enter") && enter(el));
-    all('[data-blok-scroll="parallax"]').forEach((el) => once(el, "Parallax") && parallax(el));
-    all("[data-blok-hover-reveal]").forEach((el) => once(el, "Hover") && hoverReveal(el));
-    all('[data-blok-reveal="clip"]').forEach((el) => once(el, "Clip") && clipReveal(el));
-    all("[data-blok-trail]").forEach((el) => once(el, "Trail") && trail(el));
-    all("[data-blok-stack]").forEach((el) => once(el, "Stack") && stack(el));
-    all("[data-blok-hscroll]").forEach((el) => once(el, "Hscroll") && hscroll(el));
-    all("[data-blok-accordion]").forEach((el) => once(el, "Accordion") && accordion(el));
-    all("[data-blok-billing]").forEach((el) => once(el, "Billing") && billing(el));
-    all("[data-blok-compare]").forEach((el) => once(el, "Compare") && compare(el));
-    all("[data-blok-progress]").forEach((el) => once(el, "Progress") && progress(el));
-    all("[data-blok-fit]").forEach((el) => once(el, "Fit") && fit(el));
-    all("[data-blok-tabs]").forEach((el) => once(el, "Tabs") && tabs(el));
-    all("[data-blok-carousel]").forEach((el) => once(el, "Carousel") && carousel(el));
-    all("[data-blok-filter]").forEach((el) => once(el, "Filter") && filterGrid(el));
-    all("[data-blok-spotlight]").forEach((el) => once(el, "Spotlight") && spotlight(el));
-    all("[data-blok-expand]").forEach((el) => once(el, "Expand") && expand(el));
-    all("[data-blok-lightbox]").forEach((el) => once(el, "Lightbox") && lightbox(el));
-    all("[data-blok-guide]").forEach((el) => once(el, "Guide") && guide(el));
-    all("[data-blok-sheet]").forEach((el) => once(el, "Sheet") && sheet(el));
-    all("[data-blok-modes]").forEach((el) => once(el, "Modes") && modes(el));
-    all("[data-blok-curve]").forEach((el) => once(el, "Curve") && curve(el));
-    all("[data-blok-swap]").forEach((el) => once(el, "Swap") && swap(el));
-    all("[data-blok-meters]").forEach((el) => once(el, "Meters") && meters(el));
-    all("[data-blok-cycle]").forEach((el) => once(el, "Cycle") && cycle(el));
-    all("[data-blok-scrub]").forEach((el) => once(el, "Scrub") && scrub(el));
-    all("[data-blok-menu]").forEach((el) => once(el, "Menu") && menu(el));
-    all("[data-blok-drops]").forEach((el) => once(el, "Drops") && drops(el));
-    all("[data-blok-peek]").forEach((el) => once(el, "Peek") && peek(el));
+    const bind = (selector, name, fn) => all(selector).forEach(el => once(el, name) && fn(el));
+    bind("[data-blok-marquee]", "Marquee", marquee);
+    bind("[data-blok-split]", "Split", split);
+    bind("[data-blok-scramble]", "Scramble", scramble);
+    bind("[data-blok-depth]", "Depth", depth);
+    bind('[data-blok-scroll="vertical-reel"]', "VerticalReel", verticalReel);
+    bind("[data-blok-pointer]", "Pointer", pointer);
+    bind('[data-blok-scroll="zoom"]', "Zoom", zoom);
+    bind("[data-blok-expand-media]", "ExpandMedia", expandMedia);
+    bind("[data-blok-count]", "Count", count);
+    bind("[data-blok-enter]", "Enter", enter);
+    bind('[data-blok-scroll="parallax"]', "Parallax", parallax);
+    bind("[data-blok-hover-reveal]", "Hover", hoverReveal);
+    bind('[data-blok-reveal="clip"]', "Clip", clipReveal);
+    bind("[data-blok-trail]", "Trail", trail);
+    bind("[data-blok-stack]", "Stack", stack);
+    bind("[data-blok-hscroll]", "Hscroll", hscroll);
+    bind("[data-blok-accordion]", "Accordion", accordion);
+    bind("[data-blok-billing]", "Billing", billing);
+    bind("[data-blok-compare]", "Compare", compare);
+    bind("[data-blok-progress]", "Progress", progress);
+    bind("[data-blok-fit]", "Fit", fit);
+    bind("[data-blok-tabs]", "Tabs", tabs);
+    bind("[data-blok-drop-slider]", "DropSlider", dropSlider);
+    bind("[data-blok-carousel]", "Carousel", carousel);
+    bind("[data-blok-filter]", "Filter", filterGrid);
+    bind("[data-blok-spotlight]", "Spotlight", spotlight);
+    bind("[data-blok-expand]", "Expand", expand);
+    bind("[data-blok-lightbox]", "Lightbox", lightbox);
+    bind("[data-blok-guide]", "Guide", guide);
+    bind("[data-blok-sheet]", "Sheet", sheet);
+    bind("[data-blok-modes]", "Modes", modes);
+    bind("[data-blok-curve]", "Curve", curve);
+    bind("[data-blok-swap]", "Swap", swap);
+    bind("[data-blok-meters]", "Meters", meters);
+    bind("[data-blok-cycle]", "Cycle", cycle);
+    bind("[data-blok-scrub]", "Scrub", scrub);
+    bind("[data-blok-menu]", "Menu", menu);
+    bind("[data-blok-drops]", "Drops", drops);
+    bind("[data-blok-peek]", "Peek", peek);
     /* saas:start */
     all("[data-blok-range]").forEach((el) => once(el, "Range") && range(el));
     all("[data-blok-step]").forEach((el) => once(el, "Step") && step(el));
@@ -1805,8 +1993,8 @@ function createBloksetMotion(gsap, ScrollTrigger) {
     all("[data-blok-switches]").forEach((el) => once(el, "Switches") && switches(el));
     /* saas:end */
     all("[data-blok-slider]").forEach((el) => once(el, "Slider") && slider(el));
+    all("[data-blok-stage]").forEach((el) => once(el, "Stage") && stage(el));
     all("[data-blok-sides]").forEach((el) => once(el, "Sides") && sides(el));
-    /* paste-omit:start */
     [
       ["[data-blok-open]", "Open", openWord],
       ["[data-blok-steps]", "Steps", steps],
@@ -1818,7 +2006,6 @@ function createBloksetMotion(gsap, ScrollTrigger) {
       ["[data-blok-tilt]", "Tilt", tilt],
       ["[data-blok-grow]", "Grow", grow],
     ].forEach(([sel, name, fn]) => all(sel).forEach((el) => once(el, name) && fn(el)));
-    /* paste-omit:end */
     if (ScrollTrigger) ScrollTrigger.refresh();
   }
 

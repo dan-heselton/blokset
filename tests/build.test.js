@@ -540,12 +540,12 @@ test("new components keep their runtime attributes in static HTML", () => {
     "timeline-06": ["data-blok-slider", "data-blok-slider-card", "data-blok-slider-next"],
     "carousel-02": ["data-blok-slider-track", "data-blok-slider-prev", "data-blok-slider-count"],
     "carousel-03": ["data-blok-slider-card"],
+    "editorial-67": ["data-blok-drop-slider", "data-blok-drop-slide", "data-blok-drop-caption", "data-blok-drop-slider-next"],
     "features-44": ["data-blok-scroll=\"zoom\""],
     "hero-26": ["data-blok-open", "data-blok-open-half", "data-blok-open-word"],
     "hero-27": ["data-blok-steps", "data-blok-steps-still"],
     "features-45": ["data-blok-columns", "data-blok-columns-item", "data-blok-columns-media"],
     "features-46": ["data-blok-deck", "data-blok-deck-card"],
-    "features-47": ["data-blok-lens", "data-blok-lens-reveal"],
     "features-48": ["data-blok-accordion", "data-blok-acc-panel"],
     "features-49": ["data-blok-steps-trigger", "data-blok-steps-still"],
     "features-50": ["data-blok-accordion", "data-blok-acc-item"],
@@ -558,7 +558,6 @@ test("new components keep their runtime attributes in static HTML", () => {
     "careers-11": ["data-blok-deck", "data-blok-deck-card"],
     "careers-13": ["data-blok-accordion", "data-blok-acc-panel"],
     "careers-14": ["data-blok-tabs", "data-blok-tab", "data-blok-tab-panel"],
-    "careers-16": ["data-blok-flip", "data-blok-flip-front", "data-blok-flip-back"],
     "services-01": ["data-blok-hover-reveal", "data-blok-hover-row", "data-blok-hover-media"],
     "team-06": ["data-blok-hscroll", "data-blok-hscroll-track"],
     "nav-07": ["data-blok-drops", "data-blok-drop-panel", 'data-blok-drop="level"', "data-blok-drop-mark"],
@@ -610,7 +609,8 @@ test("Webflow footer code fits the 50,000 character custom code limit", () => {
   assert.ok(footer.length < 49800, `${footer.length} characters leaves little room before the limit`);
   const script = footer.match(/<script>\n([\s\S]*)\n<\/script>/)[1];
   new Function(script);
-  assert.match(script, /createBloksetMotion/);
+  assert.match(script, /window\.Blokset/);
+  for (const key of ["columns", "read", "open", "lens", "stage"]) assert.ok(script.includes(`[data-blok-${key}]`), key);
   assert.match(script, /data-blok-stack/);
   assert.match(script, /opacity:\s*1/);
   assert.equal(script.includes("Behaviours are opt-in"), false);

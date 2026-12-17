@@ -257,6 +257,12 @@ Attributes, not per-component JS, so behaviour is identical in Webflow and code:
 
 At the bottom of a component in the gallery, next to **Copy footer code**, **Copy animation prompt** is the motion for that component only. Paste it into Webflow or another builder to recreate the same motion on a section that is already laid out.
 
+For Webflow, replace an older footer snippet rather than appending another. The build minifies
+the shared editorial interactions (including the lens, reading deck, and stage slider) to stay
+under Webflow's 50,000-character limit. The npm/code outputs do not need that footer.
+In the folio specs, set the destination URL and enable `showLink` before using a booking,
+purchase, or enquiry CTA; unconfigured links are not shown in the demo.
+
 ## Migrating from Component Forge
 
 Pages already pasted into Webflow carry `data-forge-*` attributes and load the old footer script. After the rename they need the new footer code (`dist/<framework>/webflow/footer-code.html`) and a re-paste. Rename `forge.config.js` to `blokset.config.js`. Blokset still loads `forge.config.js` if that is the only config file, and prints a warning.

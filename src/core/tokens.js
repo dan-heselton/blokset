@@ -24,6 +24,9 @@ export const defaultTokens = {
   "shade-strong": "rgba(20, 20, 20, 0.88)",
   "shade-mid": "rgba(20, 20, 20, 0.35)",
   "shade-clear": "rgba(20, 20, 20, 0)",
+  "slate-wash": "rgba(92, 121, 183, 0.28)",
+  "register-sage": "#566e61",
+  "register-clay": "#995a3d",
   "accent-glow": "rgba(255, 91, 46, 0.25)",
   // Type
   "font-display": "'Inter Tight', system-ui, sans-serif",

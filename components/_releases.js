@@ -280,4 +280,11 @@ export const releases = [
   { id: "12", label: "Release 12", ids: [
     "bento-28", "bento-29", "bento-30",
   ] },
+  { id: "13", label: "Release 13", ids: [
+    ...Array.from({ length: 72 }, (_, i) => i + 5)
+      .filter(n => n !== 7 && n !== 66)
+      .map(n => `editorial-${String(n).padStart(2, "0")}`),
+    "ecommerce-01", "ecommerce-02", "ecommerce-03", "ecommerce-04",
+    "ecommerce-05", "ecommerce-06", "ecommerce-07", "ecommerce-08",
+  ] },
 ];

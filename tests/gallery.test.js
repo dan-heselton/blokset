@@ -4,10 +4,36 @@ import { loadConfig, loadFrameworks, loadComponents } from "../src/core/config.j
 import { motionOf, renderGallery } from "../src/gallery/template.js";
 import { animationPrompt } from "../src/generators/motion-prompt.js";
 import { assignReleases } from "../src/gallery/releases.js";
+import { facetsOf, stories, vibes } from "../src/gallery/facets.js";
 
 const config = await loadConfig();
 const frameworks = await loadFrameworks();
 const specs = await loadComponents();
+
+test("gallery discovery separates visual families, editorial stories and section types", () => {
+  const catalog = new Map(specs.map(spec => [spec.id, facetsOf(spec)]));
+  for (const spec of specs) {
+    const entry = catalog.get(spec.id);
+    assert.ok(entry.vibes.length && entry.vibes.every(vibe => vibes[vibe]), spec.id);
+    if (spec.category === "editorial") {
+      assert.ok(stories[entry.story], spec.id);
+      assert.notEqual(entry.type, "editorial");
+    }
+  }
+  const product = catalog.get("editorial-74");
+  assert.equal(product.type, "product");
+  assert.ok(product.vibes.includes("ecommerce") && product.vibes.includes("editorial"));
+  assert.equal(catalog.get("editorial-57").type, "hero");
+  assert.equal(catalog.get("editorial-57").setName, catalog.get("editorial-51").setName);
+  assert.ok(!catalog.get("hero-57").vibes.includes("ecommerce"), "A SaaS product tour is not a shop");
+  const storefront = specs.filter(spec => spec.id.startsWith("ecommerce-"));
+  assert.ok(storefront.length);
+  for (const spec of storefront) {
+    const entry = catalog.get(spec.id);
+    assert.ok(entry.vibes.includes("ecommerce"), spec.id);
+    assert.equal(entry.type, spec.category);
+  }
+});
 
 test("motion tags follow the spec, and entrance is not a filter", () => {
   const byId = Object.fromEntries(specs.map((spec) => [spec.id, motionOf(spec).map((tag) => tag.id)]));
@@ -31,7 +57,6 @@ test("motion tags follow the spec, and entrance is not a filter", () => {
   assert.ok(byId["careers-11"].includes("deck"));
   assert.ok(byId["careers-13"].includes("accordion"));
   assert.ok(byId["careers-14"].includes("tabs"));
-  assert.ok(byId["careers-16"].includes("flip"));
   assert.ok(byId["features-31"].includes("spotlight"));
   assert.ok(byId["features-35"].includes("expand"));
   assert.ok(byId["gallery-08"].includes("lightbox"));
@@ -72,7 +97,6 @@ test("motion tags follow the spec, and entrance is not a filter", () => {
   assert.ok(byId["hero-27"].includes("scroll-steps"));
   assert.ok(byId["features-45"].includes("columns"));
   assert.ok(byId["features-46"].includes("deck"));
-  assert.ok(byId["features-47"].includes("lens"));
   assert.ok(byId["features-48"].includes("accordion"));
   assert.ok(byId["features-49"].includes("scroll-steps"));
   assert.ok(byId["features-50"].includes("accordion"));
@@ -132,8 +156,11 @@ test("catalog can be searched and filtered, and specimens do not run motion", ()
   const heroCard = cardOf("hero-18");
   assert.match(heroCard, /class="g-free"/);
   assert.equal(heroCard.includes("g-free-paid"), false);
-  assert.match(cardOf("careers-16"), /g-free-paid/);
+  assert.match(cardOf("careers-14"), /g-free-paid/);
   assert.match(catalog, /data-filter="category"/);
+  assert.match(catalog, /data-filter="vibe" data-value="editorial"/);
+  assert.match(catalog, /data-filter="story" data-value="practice"/);
+  assert.match(cardOf("editorial-57"), /data-category="hero"/);
   assert.match(catalog, /data-filter="motion"/);
   assert.match(catalog, /data-filter="release"/);
   assert.match(catalog, /data-filter="collection"/);
@@ -167,7 +194,9 @@ test("catalog can be searched and filtered, and specimens do not run motion", ()
   assert.equal(releaseOf.get("nav-07"), "8");
   assert.equal(releaseOf.get("hero-57"), "9");
   assert.equal(releaseOf.get("hero-63"), "10");
-  assert.equal(releases.length, 12);
+  assert.equal(releases.length, 13);
+  assert.equal(releaseOf.get("editorial-76"), "13");
+  assert.equal(releaseOf.get("ecommerce-08"), "13");
   assert.equal(releaseOf.get("bento-25"), "11");
   assert.equal(releaseOf.get("work-13"), "11");
   assert.equal(releaseOf.get("bento-28"), "12");

@@ -188,6 +188,7 @@ export function usesButtons(spec) {
 export function motionAttrs(spec) {
   const map = {};
   const { enter, reveal, scroll } = spec.motion || {};
+  if (spec.category === "editorial" && (enter || reveal)) map.section = { "data-blok-pace": "editorial" };
   (enter?.targets || []).forEach((k, i) => {
     map[k] = { "data-blok-enter": enter.preset, "data-blok-delay": (i * enter.stagger).toFixed(2) };
   });

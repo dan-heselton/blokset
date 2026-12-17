@@ -36,7 +36,7 @@ export const MOCK_IDS = [
   "hero-14", "gallery-05", "cta-11",
   "hero-25", "bento-04", "statement-01",
   "hero-21", "statement-03", "cta-08",
-  "hero-23", "bento-08", "gallery-14",
+  "hero-23", "gallery-14",
   "hero-54", "carousel-04", "process-03",
   "hero-11", "gallery-11", "features-37",
   "hero-53", "bento-02", "timeline-02",
@@ -158,19 +158,6 @@ export const MOCKS = [
         image2: shot(specs, SHOT_IDS[1], "wide"),
         image3: shot(specs, SHOT_IDS[2], "wide"),
       }, { theme: "dark" });
-      const lens = section(specs, ctx, "bento-08", {
-        showEyebrow: false,
-        heading: "Look closer at what ships",
-        description: "Drag the lens. The same sections land in Webflow without renaming your buttons.",
-        image: shot(specs, SHOT_IDS[3], "wide"),
-        reveal: shot(specs, SHOT_IDS[4], "wide"),
-        figure: shot(specs, SHOT_IDS[5], "wide"),
-        rows: [
-          { title: "Webflow", text: "Paste in a normal Chrome tab.", image: shot(specs, SHOT_IDS[0], "wide") },
-          { title: "Figma", text: "Build from the same spec in the plugin.", image: shot(specs, SHOT_IDS[1], "wide") },
-          { title: "Code", text: "React, Astro, HTML, or vanilla.", image: shot(specs, SHOT_IDS[2], "wide") },
-        ],
-      });
       const columns = section(specs, ctx, "gallery-14", {
         showEyebrow: false,
         heading: "Frames from the catalog",
@@ -179,7 +166,7 @@ export const MOCKS = [
         column2: SHOT_IDS.slice(3, 6).map((id) => ({ image: shot(specs, id, "phone") })),
         column3: SHOT_IDS.slice(6, 9).map((id) => ({ image: shot(specs, id, "phone") })),
       }, { theme: "dark" });
-      return [hero, form, lens, columns, footer].join("\n");
+      return [hero, form, columns, footer].join("\n");
     },
   },
   {

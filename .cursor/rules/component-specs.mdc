@@ -64,6 +64,7 @@ than the section. Full-bleed parts (marquees) can sit outside `gutter` but insid
 - Runtime behaviours via `attrs`: `data-blok-marquee` (+ `data-blok-speed`, `data-blok-direction="reverse"`),
   `data-blok-count`, `data-blok-split="words"|"rise"|"chars"|"lines"|"fill"|"scrub"`, `data-blok-scramble`,
   `data-blok-depth`, `data-blok-pointer` > `data-blok-pointer-layer`, `data-blok-scroll="zoom"`,
+  `data-blok-scroll="vertical-reel"` (put it on a vertically centred strip inside a clipped frame; scroll traverses its full overflow),
   `data-blok-expand-media`, `data-blok-velocity` (on a marquee track), `data-blok-reveal="clip"`, `data-blok-trail`,
   `data-blok-stack`, `data-blok-hscroll`, `data-blok-accordion`, `data-blok-billing`, `data-blok-compare`,
   `data-blok-progress`, `data-blok-fit`, `data-blok-tabs`, `data-blok-carousel`, `data-blok-filter`,
@@ -73,7 +74,8 @@ than the section. Full-bleed parts (marquees) can sit outside `gutter` but insid
   `data-blok-sheet` > `data-blok-sheet-item`, `data-blok-sheet-panel`, `data-blok-sheet-dialog`, `data-blok-sheet-mount`, `data-blok-sheet-close`,
   `data-blok-modes` > `data-blok-mode`, `data-blok-modes-panel`,
   `data-blok-curve` > `data-blok-slide`, `data-blok-curve-prev`, `data-blok-curve-next`,
-  `data-blok-swap` (`="reveal"` keeps the figure closed until hover or focus), `data-blok-meters`,
+  `data-blok-swap` (`="reveal"` keeps the figure closed until hover or focus), `data-blok-meters`
+  (`="equalizer"` raises `data-blok-meter` bars from their baseline once on scroll, then restores their authored heights),
   `data-blok-cycle`, `data-blok-scrub`, `data-blok-hover-reveal` > `data-blok-hover-row` > `data-blok-hover-media`,
   `data-blok-menu` (`="overlay"` keeps it closed on desktop) > `data-blok-menu-toggle`, `data-blok-menu-panel`,
   `data-blok-drops` > `data-blok-drop` > `data-blok-drop-trigger`, `data-blok-drop-panel`
@@ -85,6 +87,9 @@ than the section. Full-bleed parts (marquees) can sit outside `gutter` but insid
   `data-blok-steps` > `data-blok-steps-still` and optional `data-blok-steps-trigger` (pinned wipe; click when a trigger exists),
   `data-blok-columns` > `data-blok-columns-item` > `data-blok-columns-label`, `data-blok-columns-media`,
   `data-blok-deck` > `data-blok-deck-card`,
+  `data-blok-drop-slider` > three `data-blok-drop-slide` frames with `data-blok-drop-caption`,
+  previous/next controls (`data-blok-drop-slider-prev` / `-next`) and optional `data-blok-drop-slider-count`.
+  Give the stage a fixed responsive height: the centre expands from the top without moving the page.
   `data-blok-lens` > `data-blok-lens-reveal`,
   `data-blok-flip` > `data-blok-flip-front`, `data-blok-flip-back`,
   `data-blok-read` > `data-blok-read-line`,
@@ -92,6 +97,29 @@ than the section. Full-bleed parts (marquees) can sit outside `gutter` but insid
   `data-blok-grow` > `data-blok-grow-tile` (the hovered or focused tile widens; below `lg` the tiles stack and nothing animates).
   An attr value starting with `=` binds a prop (`=heading`, `=item.field`). New behaviours go in
   `src/runtime/motion-core.js` and must respect reduced motion.
+
+## Visual language: editorial
+Use `components/_lib/editorial.js` for Newsreader and Inter Tight type and `components/_lib/folio.js`
+for paper-and-ink themes, captioned photographs, and page structure. In the architectural studies
+(`editorial-57` through `editorial-65`), the diagram carries information: the twill shows a weave
+repeat and the listening wall shows well depths. In the exhibition hang, the selected print
+opens at viewing size. For a moving photo beside a reading column, `windowPlate()` in
+`components/_lib/spreads.js` clips just the image; keep captions and controls stationary.
+Subject matter, not a different transition on an existing layout, distinguishes these sections.
+
+Keep the gallery's Vibe and Section type independent. Register new editorial IDs by section
+type and story in `src/gallery/facets.js`. Related demo sets sit together and are searchable by name.
+Reuse `components/_lib/stories.js` for editable defaults: Beech House uses tight Newsreader
+headings, Common Ground uses Inter Tight and a mono chapter line, and Yard Gallery shares
+exhibition dates and venue. Pair paper/ink surfaces with fine rules rather than card shadows.
+Editorial entrance presets run for 0.56s; `data-blok-subtle` limits a photo zoom to 1.1x
+or shortens a clip reveal to 0.78s. Keep text and controls outside moving image masks.
+
+The Mara Bell storefront (`ecommerce-01` through `ecommerce-08`) shares product defaults
+and type treatments in `components/_lib/shop.js`. Use the functional category (hero,
+collection, product, specs, FAQ or resources); the gallery assigns the Ecommerce vibe
+by ID prefix. Configure each destination before enabling `showLink` or `showLinks`.
+Pack prices and dimensions are editable display values, not a checkout or live inventory.
 
 ## Check your work
 `npm run dev` (gallery with live reload) and `npm run check` (tests + TypeScript). Look at the

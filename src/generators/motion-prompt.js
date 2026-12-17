@@ -32,17 +32,22 @@ const ENTER = {
 
 function entrance(spec) {
   const steps = [];
+  const editorial = spec.category === "editorial";
+  const timing = editorial ? {
+    "fade-up": "opacity 0 to 1 and move up 14px, 0.56s, ease power3.out",
+    fade: "opacity 0 to 1, 0.56s, ease power2.out",
+  } : ENTER;
   const enter = spec.motion?.enter;
   if (enter?.targets?.length) {
-    const delays = enter.targets.map((key, index) => `${key} after ${(index * enter.stagger).toFixed(2)}s`);
+    const delays = enter.targets.map((key, index) => `${key} after ${Math.min(index * enter.stagger, editorial ? 0.18 : Infinity).toFixed(2)}s`);
     steps.push(
-      `Entrance on ${named(enter.targets)}. When an element's top reaches 90% of the viewport, play once: ${ENTER[enter.preset] || enter.preset}. Stagger ${enter.stagger}s in this order: ${delays.join("; ")}.`,
+      `Entrance on ${named(enter.targets)}. When an element's top reaches 90% of the viewport, play once: ${timing[enter.preset] || enter.preset}. Stagger ${enter.stagger}s${editorial ? ", capped at 0.18s" : ""} in this order: ${delays.join("; ")}.`,
     );
   }
   const reveal = spec.motion?.reveal;
   if (reveal?.targets?.length) {
     steps.push(
-      `The same entrance on every ${named(reveal.targets)}, with no extra stagger between instances. Play once when its top reaches 90% of the viewport: ${ENTER[reveal.preset] || reveal.preset}.`,
+      `The same entrance on every ${named(reveal.targets)}, with no extra stagger between instances. Play once when its top reaches 90% of the viewport: ${timing[reveal.preset] || reveal.preset}.`,
     );
   }
   const scroll = spec.motion?.scroll;
@@ -97,17 +102,22 @@ function interactions(elements) {
     const speed = attr(elements, "data-blok-depth") || "0.15";
     add(`Depth on ${named(keys(elements, "data-blok-depth"))}. Scrub vertical movement of ${Number(speed) * 50}% of the element's height across the section, ease none. Speed ${speed}. Negative speed moves the other way. Skip a layer that already follows the pointer.`);
   }
+  if (is(elements, "data-blok-scroll", "vertical-reel")) {
+    add("Centre a vertical strip of circular photos inside a clipped frame. Scrub the strip from its first edge to its last as the frame crosses the viewport, smoothing over 0.4s. Reverse on upward scroll, keep the copy in normal flow, and leave the strip centred for reduced motion.");
+  }
   if (has(elements, "data-blok-pointer")) {
     add(`Pointer parallax on ${named(keys(elements, "data-blok-pointer"))}. On a fine pointer, each ${named(keys(elements, "data-blok-pointer-layer"))} follows the cursor from the center. Travel is its depth value times 70px, eased over 0.7s with power3.out. Return to rest when the pointer leaves. Desktop hover only.`);
   }
   if (is(elements, "data-blok-scroll", "zoom")) {
-    add(`Zoom on ${named(keys(elements, "data-blok-scroll", "zoom"))}. Scale from 1.25 to 1, origin center, ease none, scrubbed while the section crosses the viewport.`);
+    const subtle = elements.some(el => el.attrs["data-blok-scroll"] === "zoom" && "data-blok-subtle" in el.attrs);
+    add(`Zoom on ${named(keys(elements, "data-blok-scroll", "zoom"))}. Scale from ${subtle ? 1.1 : 1.25} to 1, origin center, ease none, scrubbed while the section crosses the viewport.`);
   }
   if (has(elements, "data-blok-expand-media")) {
     add(`Expand media on ${named(keys(elements, "data-blok-expand-media"))}, desktop only (992px and up). Pin the section and scrub the media from a 12% inset with 1rem radius out to the section edges with no radius. Pin distance is 120% of the viewport. Ease none.`);
   }
   if (has(elements, "data-blok-reveal")) {
-    add(`Clip reveal on ${named(keys(elements, "data-blok-reveal"))}. Wipe the image in from the bottom (clip from inset 100% 0 0 0 to fully open) over 1.3s, ease power4.inOut. Play once when the top reaches 90% of the viewport.`);
+    const subtle = elements.some(el => el.attrs["data-blok-reveal"] === "clip" && "data-blok-subtle" in el.attrs);
+    add(`Clip reveal on ${named(keys(elements, "data-blok-reveal"))}. Wipe the image in from the bottom (clip from inset 100% 0 0 0 to fully open) over ${subtle ? 0.78 : 1.3}s, ease power4.inOut. Play once when the top reaches 90% of the viewport.`);
   }
   if (has(elements, "data-blok-trail")) {
     const gap = attr(elements, "data-blok-trail-gap") || "90";
@@ -199,6 +209,12 @@ function interactions(elements) {
   }
   if (has(elements, "data-blok-slider")) {
     add(`Slider on ${named(keys(elements, "data-blok-slider"))}. Previous and next move the track by one card over 0.55s, ease power3.out. A button at the end of the range sits at opacity 0.35. Update the count if it is there. Dots, if present, jump to that card and grow. Drag past 40px snaps to the next card. Arrow keys work when the section is focused. Cards already passed sit at opacity 0.25.`);
+  }
+  if (has(elements, "data-blok-drop-slider")) {
+    add("Anchor three photographs to the same top edge in a fixed-height stage. On previous, next or horizontal swipe, move the neighbour to the centre while growing its frame from 48% to 100% height over 0.78s (power3.inOut). Retract the departing frame, wrap the far neighbour offstage, and hide the old caption before revealing the new one. Never stretch the photograph or shift surrounding content. Switch instantly for reduced motion.");
+  }
+  if (has(elements, "data-blok-columns-trigger")) {
+    add("Activate a service heading by click, Enter or Space. Open its brief and widen its desktop column over 0.45s; hide the other briefs. On small screens keep the headings stacked and open the selected brief in place.");
   }
   if (has(elements, "data-blok-range")) {
     add(`Range on ${named(keys(elements, "data-blok-range"))}. Dragging the track moves the fill and thumb, and rewrites the first number in the readout. It also drives a before/after divider in the same section.`);

@@ -1,10 +1,10 @@
 import { readdirSync, existsSync, readFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
-import { pathToFileURL } from "node:url";
+import { fileURLToPath, pathToFileURL } from "node:url";
 import { createTokens } from "./tokens.js";
 import { bindTokenVariables, variablesFromExport } from "../sync.js";
 
-export const ROOT = resolve(new URL("../..", import.meta.url).pathname);
+export const ROOT = resolve(fileURLToPath(new URL("../..", import.meta.url)));
 export const ALL_TARGETS = ["react", "astro", "html", "vanilla", "webflow", "figma"];
 
 const load = async (file) => (await import(pathToFileURL(file).href)).default;
