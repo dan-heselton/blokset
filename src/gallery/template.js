@@ -457,6 +457,11 @@ ${jsonLd({
   .g-toast { position: fixed; left: 50%; bottom: 20px; transform: translate(-50%, 12px); opacity: 0; transition: opacity .2s ease, transform .2s ease; z-index: 200;
              background: var(--g-fg); color: var(--g-bg); padding: 10px 14px; border-radius: 10px; font-size: 13px; font-weight: 500; pointer-events: none; }
   .g-toast.is-on { opacity: 1; transform: translate(-50%, 0); }
+  #g-feedback { color: var(--g-fg); background: var(--g-panel); border: 1px solid var(--g-line); border-radius: 14px; width: min(440px, 94vw); padding: 24px; }
+  #g-feedback::backdrop { background: rgba(12,12,10,.48); }
+  #g-feedback h2 { margin: 0; font: 600 24px/1.2 "Inter Tight", sans-serif; }
+  #g-feedback p { color: var(--g-muted); overflow-wrap: anywhere; }
+  #g-feedback textarea { display: block; margin: 8px 0; font: inherit; font-size: 16px; width: 100%; padding: 12px; resize: vertical; color: inherit; background: var(--g-bg); border: 1px solid var(--g-line); border-radius: 8px; }
   @media (min-width: 800px) {
     .g-top, .g-filters, .g-detail-top { padding-left: 24px; padding-right: 24px; }
     .g-groups { padding-bottom: 36px; }
@@ -568,11 +573,27 @@ ${posthogSnippet()}
   <div class="g-variants" id="g-variants"></div>
   <div class="g-actions">
     <span class="g-status" id="g-status" aria-live="polite"></span>
+    <button type="button" class="g-btn" id="g-feedback-open" aria-haspopup="dialog">Feedback</button>
     <button type="button" class="g-btn" id="g-code-btn" aria-expanded="false" aria-controls="g-code">Code</button>
     <button type="button" class="g-btn is-primary" id="g-copy-primary">Copy to Webflow</button>
   </div>
 </div>
 </div>
+<dialog id="g-feedback" aria-labelledby="g-feedback-title" class="ph-no-capture">
+  <form id="g-feedback-form">
+    <h2 id="g-feedback-title">Component feedback</h2>
+    <p id="g-feedback-context"></p>
+    <label>What worked or got in your way?
+      <textarea name="message" rows="5" required maxlength="1500" autofocus class="ph-no-capture ph-mask"></textarea>
+    </label>
+    <p>Your email and selected export settings go to the Blokset team with this note.</p>
+    <p role="status" id="g-feedback-status"></p>
+    <div class="g-actions">
+      <button type="button" class="g-btn" id="g-feedback-cancel">Cancel</button>
+      <button class="g-btn is-primary" type="submit">Send feedback</button>
+    </div>
+  </form>
+</dialog>
 <main>
   <div id="g-catalog">
     <div class="g-groups" id="g-groups">
@@ -1026,11 +1047,48 @@ ${buttonRuntime}
       codeText.textContent = "Could not load code for this component.";
     });
   }
+  var feedback = document.getElementById("g-feedback");
+  var feedbackForm = document.getElementById("g-feedback-form");
+  var feedbackStatus = document.getElementById("g-feedback-status");
+  var feedbackContext;
+  function componentContext() {
+    return { component: currentId, framework: framework.value, output: output.value };
+  }
+  function trackComponent(event, context) {
+    if (window.posthog) window.posthog.capture(event, context);
+  }
+  document.getElementById("g-feedback-open").addEventListener("click", function () {
+    if (feedbackContext && feedbackContext.component !== currentId) feedbackForm.reset();
+    feedbackContext = componentContext();
+    document.getElementById("g-feedback-context").textContent = data.components[currentId].name + " · " + currentId;
+    feedbackStatus.textContent = "";
+    feedback.showModal();
+  });
+  document.getElementById("g-feedback-cancel").addEventListener("click", function () { feedback.close(); });
+  feedbackForm.addEventListener("submit", async function (event) {
+    event.preventDefault();
+    var send = feedbackForm.querySelector('[type="submit"]');
+    var context = feedbackContext;
+    send.disabled = true;
+    feedbackStatus.textContent = "Sending…";
+    try {
+      var response = await fetch("/api/feedback", {
+        method: "POST", headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(Object.assign({}, context, { message: feedbackForm.elements.message.value.trim() }))
+      });
+      var result = await response.json().catch(function () { return {}; });
+      if (!response.ok || !result.ok) throw new Error(result.error || "Could not send feedback. Try again.");
+      if (feedbackContext === context) { feedbackForm.reset(); feedback.close(); }
+      toast("Feedback sent. Thank you!");
+    } catch (error) { feedbackStatus.textContent = error.message; }
+    finally { send.disabled = false; }
+  });
   function showDetail(id, push) {
     var spec = data.components[id];
     var tpl = document.getElementById("tpl-" + id);
     if (!spec || !tpl) return;
     currentId = id;
+    trackComponent("component_previewed", componentContext());
     catalog.hidden = true;
     filters.hidden = true;
     detail.hidden = false;
@@ -1225,6 +1283,7 @@ ${buttonRuntime}
   }
   copyPrimary.addEventListener("click", function () {
     if (!currentId) return;
+    var context = componentContext();
     var label = data.outputLabels[output.value] || output.value;
     if (output.value === "figma") {
       var spec = data.components[currentId];
@@ -1235,12 +1294,14 @@ ${buttonRuntime}
       });
       var figmaPayload = JSON.stringify({ blokset: currentId, framework: framework.value, selection: selection }, null, 2);
       copyText(figmaPayload).then(function (ok) {
+        if (ok) trackComponent("component_copied", context);
         statusEl.textContent = ok ? "Figma copied" : "";
         toast(ok ? "Copied for Figma. Paste it into the Blokset plugin." : "Copy was blocked");
       });
       return;
     }
     ensurePayload(currentId).then(function () {
+      if (currentId !== context.component || output.value !== context.output || framework.value !== context.framework) return;
       var bundle = currentBundle();
       if (!bundle) {
         toast("Copy payload missing for this component");
@@ -1251,11 +1312,13 @@ ${buttonRuntime}
         var table = data.webflow && data.webflow[currentId] && data.webflow[currentId][framework.value];
         var payload = presentWebflow((table && table[key]) || bundle.webflow);
         var ok = copyWith("application/json", payload);
+        if (ok) trackComponent("component_copied", context);
         statusEl.textContent = ok ? label + " copied" : "";
         toast(ok ? "Copied (" + framework.options[framework.selectedIndex].text + "). Paste into the Webflow Designer." : "Copy was blocked. Open this page in a normal browser tab.");
         return;
       }
       copyText(presentBundle(bundle)[output.value] || "").then(function (copied) {
+        if (copied) trackComponent("component_copied", context);
         statusEl.textContent = copied ? label + " copied" : "";
         toast(copied ? label + " copied" : "Copy was blocked");
       });
@@ -1266,7 +1329,11 @@ ${buttonRuntime}
   document.getElementById("g-copy-code").addEventListener("click", function () {
     if (!currentId) return;
     ensurePayload(currentId).then(function () {
-      copyText(codeForTab()).then(function (ok) { toast(ok ? "Code copied" : "Copy was blocked"); });
+      var context = Object.assign(componentContext(), { tab: activeTab });
+      copyText(codeForTab()).then(function (ok) {
+        if (ok) trackComponent("component_copied", context);
+        toast(ok ? "Code copied" : "Copy was blocked");
+      });
     }).catch(function () {
       toast("Could not load code");
     });
@@ -1279,6 +1346,7 @@ ${buttonRuntime}
     copyText(spec && spec.animationPrompt || "").then(function (ok) { toast(ok ? "Animation prompt copied" : "Copy was blocked"); });
   });
   document.addEventListener("keydown", function (e) {
+    if (feedback.open) return;
     if (e.key === "Escape" && menus.some(function (menu) { return !menu.panel.hidden; })) {
       menus.find(function (menu) { return !menu.panel.hidden; }).open.focus();
       closeMenus();

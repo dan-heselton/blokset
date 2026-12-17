@@ -263,6 +263,35 @@ under Webflow's 50,000-character limit. The npm/code outputs do not need that fo
 In the folio specs, set the destination URL and enable `showLink` before using a booking,
 purchase, or enquiry CTA; unconfigured links are not shown in the demo.
 
+## Beta access on Cloudflare
+
+Use the `blokset` Worker with its existing `STORE` KV binding and `SESSION_SECRET`.
+For automatic mail, verify a sending domain in Resend, set `RESEND_API_KEY` as a
+Worker secret and `MAIL_FROM` to a verified sender. Set `SITE_ORIGIN` to the
+canonical HTTPS origin without a trailing slash (production: `https://blokset.dev`).
+Use a separate origin and store for staging. Never put server secrets in gallery code.
+
+- `/admin`: invite a tester or approve a waitlist signup. Invitations last 14 days.
+  Resend acceptance is not a delivery receipt. If sending fails or isn't configured,
+  use **Copy link**. Re-inviting replaces the old link. Cancel pending invites
+  or suspend existing users without deleting their accounts.
+- Access dates are inclusive through the end of the selected UTC day. A blank date
+  means ongoing access. Restore suspended users and separately renew any expired date.
+  KV changes may take time to propagate across regions; changes are not instantaneous.
+- `/login` → **Forgot password?** sends active users a 30-minute link. Reset mail
+  requires Resend. Requests are throttled per account for 60 seconds. Changing a
+  password or suspending access invalidates earlier sessions.
+- In PostHog, compare `component_previewed` and `component_copied` by `component`,
+  `framework` and `output`. Code-panel copies also include `tab`. Events use the
+  existing production-only PostHog setup; blocked clipboard attempts are not copies.
+- **Feedback** in the gallery sends notes to **Admin → Component feedback**. The
+  Worker stores the signed-in email, component, export settings, timestamp and note
+  for 90 days. Tell testers about account-linked analytics and feedback before inviting them.
+
+The static dev server does not run the Worker APIs. Use `npm run build` followed by
+`npx wrangler dev --local` for an isolated local store. Leave mail credentials unset
+to avoid sending email. `node --test tests/beta.test.js` uses mock mail and storage.
+
 ## Migrating from Component Forge
 
 Pages already pasted into Webflow carry `data-forge-*` attributes and load the old footer script. After the rename they need the new footer code (`dist/<framework>/webflow/footer-code.html`) and a re-paste. Rename `forge.config.js` to `blokset.config.js`. Blokset still loads `forge.config.js` if that is the only config file, and prints a warning.

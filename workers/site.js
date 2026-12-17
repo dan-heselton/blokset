@@ -3,6 +3,7 @@
  */
 
 import { mcpResponse } from "./mcp.js";
+import { mailEnabled, sendAccountMail } from "./mail.js";
 
 const ADMIN_EMAILS = new Set(["dan@danheselton.com"]);
 
@@ -24,7 +25,7 @@ const INVITE_DAYS = 14;
  * @param {Env} env
  */
 export default {
-  async fetch(request, env) {
+  async fetch(request, env, ctx) {
     const url = new URL(request.url);
 
     if (request.method === "OPTIONS" && (url.pathname.startsWith("/api/") || url.pathname === "/mcp")) {
@@ -45,6 +46,43 @@ export default {
     }
 
     try {
+      if (request.method === "POST" && url.pathname.startsWith("/api/") && request.headers.has("Origin") && request.headers.get("Origin") !== url.origin) {
+        return json({ error: "Invalid origin" }, 403);
+      }
+      if (url.pathname === "/api/password/request" && request.method === "POST") {
+        if (!mailEnabled(env)) return json({ error: "Email recovery is not configured. Contact your beta organiser." }, 503);
+        const email = normalizeEmail((await readBody(request)).get("email"));
+        if (email) ctx.waitUntil(requestReset(env, email).catch(() => console.warn("Password recovery unavailable")));
+        return json({ ok: true });
+      }
+      if (url.pathname === "/api/password/reset" && request.method === "POST") {
+        return await resetPassword(request, env);
+      }
+      if (url.pathname === "/api/admin/access" && request.method === "POST") {
+        return await changeAccess(request, env);
+      }
+      if (url.pathname === "/api/feedback" && request.method === "POST") {
+        const session = await readSession(request, env);
+        if (!session) return json({ error: "Sign in again to send feedback." }, 401);
+        const body = await readBody(request);
+        const message = (body.get("message") || "").trim();
+        const component = body.get("component") || "";
+        if (!/^[a-z0-9-]{1,80}$/.test(component) || !message || message.length > 1500) {
+          return json({ error: "Enter a comment of up to 1,500 characters." }, 400);
+        }
+        const at = new Date().toISOString();
+        const entry = { at, component, message, email: session.email,
+          framework: (body.get("framework") || "").slice(0, 40), output: (body.get("output") || "").slice(0, 40) };
+        const key = `feedback:${9999999999999 - Date.now()}:${crypto.randomUUID()}`;
+        await env.STORE.put(key, JSON.stringify(entry), { expirationTtl: 90 * 86400 });
+        return json({ ok: true });
+      }
+      if (url.pathname === "/api/admin/feedback" && request.method === "GET") {
+        if (!await requireAdmin(request, env)) return json({ error: "Unauthorized" }, 401);
+        const page = await env.STORE.list({ prefix: "feedback:", limit: 25, cursor: url.searchParams.get("cursor") || undefined });
+        const rows = await Promise.all(page.keys.map(key => env.STORE.get(key.name, "json")));
+        return json({ feedback: rows.filter(Boolean), cursor: page.list_complete ? null : page.cursor });
+      }
       if (url.pathname === "/api/waitlist" && request.method === "POST") {
         return cors(await handleWaitlist(request, env));
       }
@@ -95,7 +133,7 @@ export default {
 };
 
 /**
- * @typedef {{ STORE: KVNamespace, ASSETS: Fetcher, SESSION_SECRET: string, ADMIN_SECRET?: string, MCP_KEY?: string }} Env
+ * @typedef {{ STORE: KVNamespace, ASSETS: Fetcher, SESSION_SECRET: string, ADMIN_SECRET?: string, MCP_KEY?: string, RESEND_API_KEY?: string, MAIL_FROM?: string, SITE_ORIGIN?: string }} Env
  */
 
 /** @param {string} pathname */
@@ -146,7 +184,72 @@ async function handleLogin(request, env) {
   const user = JSON.parse(raw);
   const ok = await verifyPassword(password, user.salt, user.hash);
   if (!ok) return json({ error: "Email or password is wrong." }, 401);
-  return withSession(json({ ok: true, email, admin: isAdmin(email) }), email, env);
+  if (accessStatus(user) !== "active") return json({ error: "Access has ended or is suspended. Contact your beta organiser." }, 403);
+  return withSession(json({ ok: true, email, admin: isAdmin(email) }), email, env, user.version);
+}
+
+function accessStatus(user) {
+  if (user.suspended) return "suspended";
+  return user.expires && Date.now() > Date.parse(`${user.expires}T23:59:59.999Z`) ? "expired" : "active";
+}
+
+function validExpiry(date) {
+  if (!date) return true;
+  const end = Date.parse(`${date}T23:59:59.999Z`);
+  return /^\d{4}-\d{2}-\d{2}$/.test(date) && end > Date.now() && new Date(end).toISOString().startsWith(date);
+}
+
+async function changeAccess(request, env) {
+  if (!await requireAdmin(request, env)) return json({ error: "Unauthorized" }, 401);
+  const body = await readBody(request);
+  const email = normalizeEmail(body.get("email"));
+  const action = body.get("action");
+  if (!email || isAdmin(email)) return json({ error: "Choose a tester account." }, 400);
+  if (action === "cancel") {
+    const pending = await env.STORE.get(`invited:${email}`, "json");
+    if (!pending) return json({ error: "No outstanding invite." }, 404);
+    await env.STORE.delete(`invite:${pending.token}`);
+    await env.STORE.delete(`invited:${email}`);
+    return json({ ok: true });
+  }
+  const user = await env.STORE.get(`user:${email}`, "json");
+  if (!user) return json({ error: "Account not found." }, 404);
+  if (action === "expiry" && body.has("expires") && validExpiry(body.get("expires"))) {
+    user.expires = body.get("expires");
+  } else if (action === "suspend" || action === "restore") {
+    user.suspended = action === "suspend";
+    user.version = crypto.randomUUID();
+  } else return json({ error: "Choose today or a later date, or clear the date." }, 400);
+  await env.STORE.put(`user:${email}`, JSON.stringify(user));
+  return json({ ok: true, status: accessStatus(user) });
+}
+
+async function requestReset(env, email) {
+  const user = await env.STORE.get(`user:${email}`, "json");
+  if (!user || accessStatus(user) !== "active" || await env.STORE.get(`cooldown:${email}`)) return;
+  await env.STORE.put(`cooldown:${email}`, "1", { expirationTtl: 60 });
+  const token = crypto.randomUUID() + crypto.randomUUID();
+  const key = `reset:${await hmac(env.SESSION_SECRET, token)}`;
+  await env.STORE.put(key, JSON.stringify({ email, version: user.version, exp: Date.now() + 1800000 }), { expirationTtl: 1800 });
+  const link = new URL("/login", env.SITE_ORIGIN || "https://blokset.dev");
+  link.hash = `reset=${token}`;
+  if (await sendAccountMail(env, email, link, true) !== "sent") await env.STORE.delete(key);
+}
+
+async function resetPassword(request, env) {
+  const body = await readBody(request);
+  const password = body.get("password") || "";
+  if (password.length < 8) return json({ error: "Password must be at least 8 characters." }, 400);
+  const key = `reset:${await hmac(env.SESSION_SECRET, body.get("token") || "")}`;
+  const reset = await env.STORE.get(key, "json");
+  const user = reset && await env.STORE.get(`user:${reset.email}`, "json");
+  if (!user || reset.exp <= Date.now() || reset.version !== user.version || accessStatus(user) !== "active") {
+    return json({ error: "This link is invalid or expired. Request a new one." }, 400);
+  }
+  Object.assign(user, await hashPassword(password), { version: crypto.randomUUID() });
+  await env.STORE.put(`user:${reset.email}`, JSON.stringify(user));
+  await env.STORE.delete(key);
+  return withSession(json({ ok: true, admin: isAdmin(reset.email) }), reset.email, env, user.version);
 }
 
 async function handleLogout() {
@@ -169,9 +272,9 @@ async function handleAcceptInvite(request, env) {
     return json({ error: "Invite is invalid or expired." }, 400);
   }
   const email = normalizeEmail(invite.email);
-  if (!email) return json({ error: "Invite is invalid or expired." }, 400);
+  if (!email || !validExpiry(invite.expires) || await env.STORE.get(`user:${email}`)) return json({ error: "Invite is invalid or expired." }, 400);
   const { salt, hash } = await hashPassword(password);
-  await env.STORE.put(`user:${email}`, JSON.stringify({ email, salt, hash, at: new Date().toISOString() }));
+  await env.STORE.put(`user:${email}`, JSON.stringify({ email, salt, hash, expires: invite.expires || "", at: new Date().toISOString() }));
   await env.STORE.delete(`invite:${token}`);
   await env.STORE.delete(`invited:${email}`);
   return withSession(json({ ok: true, email, admin: isAdmin(email) }), email, env);
@@ -188,6 +291,8 @@ async function handleAdminInvite(request, env, url) {
     return json({ error: "That email already has access.", email }, 409);
   }
   const previous = await env.STORE.get(`invited:${email}`);
+  const expires = isAdmin(email) ? "" : body.get("expires") ?? JSON.parse(previous || "{}").expires ?? "";
+  if (!validExpiry(expires)) return json({ error: "Choose today or a later date." }, 400);
   if (previous) {
     try {
       const prev = JSON.parse(previous);
@@ -199,14 +304,15 @@ async function handleAdminInvite(request, env, url) {
   const token = crypto.randomUUID().replace(/-/g, "") + crypto.randomUUID().replace(/-/g, "");
   const exp = Date.now() + INVITE_DAYS * 24 * 60 * 60 * 1000;
   const ttl = INVITE_DAYS * 24 * 60 * 60;
-  await env.STORE.put(`invite:${token}`, JSON.stringify({ email, exp }), { expirationTtl: ttl });
-  await env.STORE.put(`invited:${email}`, JSON.stringify({ email, token, exp, by: admin.email, at: new Date().toISOString() }), {
+  await env.STORE.put(`invite:${token}`, JSON.stringify({ email, exp, expires }), { expirationTtl: ttl });
+  await env.STORE.put(`invited:${email}`, JSON.stringify({ email, token, exp, expires, by: admin.email, at: new Date().toISOString() }), {
     expirationTtl: ttl,
   });
-  const inviteUrl = new URL("/login", url.origin);
+  const inviteUrl = new URL("/login", env.SITE_ORIGIN || (mailEnabled(env) ? "https://blokset.dev" : url.origin));
   inviteUrl.searchParams.set("invite", token);
   if (isAdmin(email)) inviteUrl.searchParams.set("next", "/admin");
-  return json({ ok: true, email, inviteUrl: inviteUrl.toString() });
+  const delivery = await sendAccountMail(env, email, inviteUrl, false, expires);
+  return json({ ok: true, email, inviteUrl: inviteUrl.toString(), delivery });
 }
 
 /** @param {Request} request @param {Env} env @param {URL} url */
@@ -220,7 +326,7 @@ async function handleAdminPeople(request, env, url) {
     listAll(env.STORE, "invited:"),
   ]);
 
-  /** @type {Map<string, { email: string, plan?: string, waitlistedAt?: string, status: string, inviteUrl?: string, invitedAt?: string, userAt?: string, admin?: boolean }>} */
+  /** @type {Map<string, { email: string, plan?: string, waitlistedAt?: string, status: string, inviteUrl?: string, invitedAt?: string, userAt?: string, admin?: boolean, expires?: string }>} */
   const people = new Map();
 
   for (const key of waitlistKeys) {
@@ -244,12 +350,13 @@ async function handleAdminPeople(request, env, url) {
     const row = JSON.parse(raw);
     const email = normalizeEmail(row.email || key.name.slice("invited:".length));
     if (!email) continue;
-    const inviteUrl = row.token ? `${url.origin}/login?invite=${row.token}${isAdmin(email) ? "&next=%2Fadmin" : ""}` : null;
+    const inviteUrl = row.token ? `${env.SITE_ORIGIN || url.origin}/login?invite=${row.token}${isAdmin(email) ? "&next=%2Fadmin" : ""}` : null;
     const prev = people.get(email) || { email, status: "invited", admin: isAdmin(email) };
     people.set(email, {
       ...prev,
       status: "invited",
       invitedAt: row.at || null,
+      expires: row.expires || "",
       inviteUrl,
       admin: isAdmin(email),
     });
@@ -264,7 +371,8 @@ async function handleAdminPeople(request, env, url) {
     const prev = people.get(email) || { email, status: "active", admin: isAdmin(email) };
     people.set(email, {
       ...prev,
-      status: "active",
+      status: accessStatus(row),
+      expires: row.expires || "",
       userAt: row.at || null,
       inviteUrl: undefined,
       admin: isAdmin(email),
@@ -313,7 +421,7 @@ async function readSession(request, env) {
   const payload = `${emailB64}.${expStr}`;
   const expected = await hmac(env.SESSION_SECRET, payload);
   if (!timingSafeEqual(sig, expected)) return null;
-  const exp = Number(expStr);
+  const exp = Number(expStr.split(":")[0]);
   if (!Number.isFinite(exp) || Date.now() > exp) return null;
   let email;
   try {
@@ -322,16 +430,16 @@ async function readSession(request, env) {
     return null;
   }
   if (!email) return null;
-  const user = await env.STORE.get(`user:${email}`);
-  if (!user) return null;
+  const user = await env.STORE.get(`user:${email}`, "json");
+  if (!user || accessStatus(user) !== "active" || (user.version || "") !== (expStr.split(":")[1] || "")) return null;
   return { email };
 }
 
-/** @param {Response} res @param {string} email @param {Env} env */
-async function withSession(res, email, env) {
+/** @param {Response} res @param {string} email @param {Env} env @param {string} [version] */
+async function withSession(res, email, env, version) {
   const exp = Date.now() + SESSION_DAYS * 24 * 60 * 60 * 1000;
   const emailB64 = btoa(email);
-  const payload = `${emailB64}.${exp}`;
+  const payload = `${emailB64}.${exp}${version ? ":" + version : ""}`;
   const sig = await hmac(env.SESSION_SECRET, payload);
   const value = `${payload}.${sig}`;
   res.headers.append(
@@ -365,7 +473,7 @@ function normalizeEmail(value) {
 function json(data, status = 200) {
   return new Response(JSON.stringify(data), {
     status,
-    headers: { "Content-Type": "application/json; charset=utf-8" },
+    headers: { "Content-Type": "application/json; charset=utf-8", "Cache-Control": "no-store" },
   });
 }
 

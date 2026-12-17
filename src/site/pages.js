@@ -119,8 +119,18 @@ const CHROME = `
   .g-login button { height: 48px; border: 0; border-radius: 10px; background: var(--g-fg); color: var(--g-bg); font: 600 15px/1 var(--g-font-body); cursor: pointer; }
   .g-login button:disabled { opacity: 0.5; cursor: progress; }
   .g-login .g-status { margin-top: 0.5rem; }
-  .g-login-invite { display: none; flex-direction: column; gap: 12px; margin-top: 1.5rem; padding-top: 1.5rem; border-top: 1px solid var(--g-line); }
-  .g-login-invite.is-open { display: flex; }
+  .g-login a, .g-inbox a { color: inherit; text-underline-offset: 3px; }
+  .g-login .g-status:not(:empty) { margin-top: 1rem; }
+  .g-login .g-recover { background: transparent; color: inherit; text-decoration: underline; text-underline-offset: 3px; }
+  .g-admin-row > div { min-width: 0; overflow-wrap: anywhere; }
+  .g-admin .g-admin-actions label { flex-direction: column; align-items: flex-start; }
+  .g-admin .g-admin-actions { align-items: flex-end; }
+  .g-admin .g-admin-add { margin-bottom: 0.5rem; }
+  .g-admin .g-admin-add + p { margin-bottom: 1.5rem; }
+  #admin-more { font: inherit; cursor: pointer; border: 1px solid var(--g-line); padding: 10px 16px; background: var(--g-panel); color: inherit; border-radius: 10px; }
+  .g-admin input[type=date] { font: inherit; font-size: 14px; padding: 8px; background: var(--g-panel); color: var(--g-fg); border: 1px solid var(--g-line); border-radius: 8px; }
+  .g-admin label:not(.g-sr) { display: flex; align-items: center; flex-wrap: wrap; gap: 6px; font-size: 13px; }
+  .g-admin-chip:is([data-status="expired"],[data-status="suspended"]) { background: #fee4df; color: #8b2919; }
   .g-admin { padding: 3.5rem 20px 5rem; max-width: 52rem; margin: 0 auto; }
   .g-admin h1 { margin: 0 0 0.35rem; font-family: var(--g-font-display); font-size: clamp(1.75rem, 4vw, 2.25rem); font-weight: 600; letter-spacing: -0.03em; }
   .g-admin .g-admin-lead { margin: 0 0 1.75rem; color: var(--g-muted); font-size: 1rem; line-height: 1.55; }
@@ -144,6 +154,10 @@ const CHROME = `
   .g-admin-sub { margin: 0.35rem 0 0; color: var(--g-muted); font-size: 0.875rem; line-height: 1.4; word-break: break-all; }
   .g-admin-actions { display: flex; flex-wrap: wrap; gap: 8px; }
   .g-admin-empty { margin: 0; color: var(--g-muted); }
+  .g-inbox { margin-top: 2rem; padding-top: 1rem; border-top: 1px solid var(--g-line); }
+  .g-inbox summary { cursor: pointer; font: 600 1.25rem/1.4 var(--g-font-display); padding: 10px 0; }
+  .g-inbox article { padding: 16px 0; border-top: 1px solid var(--g-line); overflow-wrap: anywhere; }
+  .g-inbox article p { white-space: pre-wrap; margin: 8px 0 0; }
   /* Product screenshots — shown as screenshots, never stuffed into photo slots with cover. */
   .g-proof { padding: 4.5rem 20px 5rem; background: var(--g-bg); border-bottom: 1px solid var(--g-line); }
   .g-proof-inner { max-width: 64rem; margin: 0 auto; }
@@ -732,7 +746,7 @@ ${robotsMeta}
 <style>${CHROME}</style>
 <link rel="stylesheet" href="${base}site.css">
 ${ldTags}
-${posthogSnippet()}
+${["/login", "/admin"].includes(path) ? '<meta name="referrer" content="no-referrer">' : posthogSnippet()}
 </head>
 <body>
 ${chrome(current, { app: appChrome })}
@@ -761,6 +775,10 @@ function login(specs, ctx) {
   var invitePassword = document.getElementById("invite-password");
   var params = new URLSearchParams(location.search);
   var inviteToken = params.get("invite") || "";
+  var resetToken = new URLSearchParams(location.hash.slice(1)).get("reset");
+  var recovery = document.getElementById("recovery-form");
+  var title = document.getElementById("login-title");
+  var intro = document.getElementById("login-intro");
   var next = params.get("next") || "/gallery";
 
   function setStatus(text, ok) {
@@ -773,10 +791,18 @@ function login(specs, ctx) {
       location.href = "/admin";
       return;
     }
-    location.href = next.charAt(0) === "/" ? next : "/gallery";
+    location.href = ["/admin", "/gallery", "/pricing", "/compare"].includes(next) ? next : "/gallery";
   }
 
   async function boot() {
+    if (inviteToken || resetToken) {
+      invite.hidden = false;
+      form.hidden = true;
+      title.textContent = resetToken ? "Reset password" : "Accept invitation";
+      intro.textContent = "Choose a new password with at least 8 characters.";
+      invite.querySelector("button").textContent = resetToken ? "Save password" : "Accept invite";
+      return;
+    }
     try {
       var session = await fetch("/api/session", { credentials: "same-origin" }).then(function (r) { return r.json(); });
       if (session && session.email) {
@@ -785,12 +811,33 @@ function login(specs, ctx) {
         return;
       }
     } catch (e) {}
-    if (inviteToken) {
-      invite.classList.add("is-open");
-      form.hidden = true;
-      setStatus("Set a password to accept your invite.", true);
-    }
   }
+
+  document.getElementById("forgot").addEventListener("click", function () {
+    form.hidden = true;
+    recovery.hidden = false;
+    title.textContent = "Forgot password?";
+    intro.textContent = "Enter the email you used to join Blokset.";
+    setStatus("", true);
+    recovery.elements.email.value = emailInput.value;
+    recovery.elements.email.focus();
+  });
+  recovery.addEventListener("submit", async function (event) {
+    event.preventDefault();
+    var button = recovery.querySelector("button");
+    button.disabled = true;
+    try {
+      var response = await fetch("/api/password/request", {
+        method: "POST", headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ email: recovery.elements.email.value.trim() })
+      });
+      var data = await response.json();
+      if (!response.ok) throw new Error(data.error || "Could not request a reset.");
+      setStatus("If your account is active, check your inbox for a link valid for 30 minutes.", true);
+    } catch (error) {
+      setStatus(error.message, false);
+    } finally { button.disabled = false; }
+  });
 
   form.addEventListener("submit", async function (event) {
     event.preventDefault();
@@ -819,16 +866,16 @@ function login(specs, ctx) {
 
   invite.addEventListener("submit", async function (event) {
     event.preventDefault();
-    if (!inviteToken) return;
+    if (!inviteToken && !resetToken) return;
     var button = invite.querySelector("button");
     button.disabled = true;
     setStatus("Saving password…", true);
     try {
-      var res = await fetch("/api/invite/accept", {
+      var res = await fetch(resetToken ? "/api/password/reset" : "/api/invite/accept", {
         method: "POST",
         credentials: "same-origin",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ token: inviteToken, password: invitePassword.value })
+        body: JSON.stringify({ token: resetToken || inviteToken, password: invitePassword.value })
       });
       var data = await res.json().catch(function () { return {}; });
       if (!res.ok) {
@@ -859,16 +906,22 @@ function login(specs, ctx) {
     current: "login",
     body: `<section class="g-login" aria-labelledby="login-title">
   <h1 id="login-title">Sign in</h1>
-  <p>The gallery, compare page, and pricing are invite-only. Join the list on the home page, then sign in after we approve you.</p>
+  <p id="login-intro">Sign in with the email you used to accept your invitation.</p>
   <form id="login-form">
     <label>Email <input id="login-email" type="email" name="email" required autocomplete="email" inputmode="email"></label>
     <label>Password <input id="login-password" type="password" name="password" required autocomplete="current-password"></label>
     <button type="submit">Sign in</button>
+    <button type="button" class="g-recover" id="forgot">Forgot password?</button>
   </form>
-  <form id="invite-form" class="g-login-invite">
-    <p>You were invited. Choose a password to finish setup.</p>
+  <form id="recovery-form" hidden>
+    <label>Email <input type="email" name="email" required autocomplete="email"></label>
+    <button type="submit">Email reset link</button>
+    <a href="/login">Back to sign in</a>
+  </form>
+  <form id="invite-form" hidden>
     <label>New password <input id="invite-password" type="password" name="password" required autocomplete="new-password" minlength="8"></label>
     <button type="submit">Accept invite</button>
+    <a href="/login">Back to sign in</a>
   </form>
   <p class="g-status" id="login-status" role="status"></p>
   <p><a href="/#library">Join the waitlist</a> · <button type="button" id="login-signout" style="all:unset;cursor:pointer;text-decoration:underline;font:inherit">Sign out</button></p>
@@ -888,6 +941,45 @@ function admin(specs, ctx) {
   var who = document.getElementById("admin-who");
   var form = document.getElementById("admin-add");
   var emailInput = document.getElementById("admin-email");
+  var expiry = document.getElementById("admin-expiry");
+  expiry.min = new Date().toISOString().slice(0, 10);
+  var inbox = document.getElementById("admin-inbox");
+  var notes = document.getElementById("admin-notes");
+  var more = document.getElementById("admin-more");
+  var inboxStatus = document.getElementById("inbox-status");
+  var cursor = "";
+  async function loadFeedback() {
+    more.disabled = true;
+    inboxStatus.textContent = "Loading feedback…";
+    try {
+      var response = await fetch("/api/admin/feedback?cursor=" + encodeURIComponent(cursor));
+      if (!response.ok) throw new Error();
+      var result = await response.json();
+      result.feedback.forEach(function (note) {
+        var entry = document.createElement("article");
+        var target = document.createElement("a");
+        target.href = "/gallery#" + encodeURIComponent(note.component);
+        target.textContent = note.component;
+        var byline = document.createElement("p");
+        byline.className = "g-admin-sub";
+        byline.textContent = [note.email, when(note.at), note.framework, note.output].join(" · ");
+        var message = document.createElement("p");
+        message.textContent = note.message;
+        entry.append(target, byline, message);
+        notes.appendChild(entry);
+      });
+      cursor = result.cursor;
+      more.hidden = !cursor;
+      inboxStatus.textContent = notes.childElementCount ? "" : "No feedback yet.";
+    } catch {
+      inboxStatus.textContent = "Could not load feedback.";
+      more.hidden = false;
+    } finally { more.disabled = false; }
+  }
+  inbox.addEventListener("toggle", function () {
+    if (inbox.open && !more.disabled && !notes.childElementCount) loadFeedback();
+  });
+  more.addEventListener("click", loadFeedback);
 
   function setStatus(text, ok) {
     status.textContent = text || "";
@@ -902,10 +994,12 @@ function admin(specs, ctx) {
   function label(person) {
     if (person.status === "waitlist") return "Waitlist";
     if (person.status === "invited") return "Invited";
+    if (person.status === "suspended") return "Suspended";
+    if (person.status === "expired") return "Expired";
     return "Active";
   }
 
-  async function invite(email, button) {
+  async function invite(email, button, expires) {
     if (button) button.disabled = true;
     setStatus("Creating invite…", true);
     try {
@@ -913,7 +1007,7 @@ function admin(specs, ctx) {
         method: "POST",
         credentials: "same-origin",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ email: email })
+        body: JSON.stringify({ email: email, expires: expires || "" })
       });
       var data = await res.json().catch(function () { return {}; });
       if (!res.ok) {
@@ -921,11 +1015,9 @@ function admin(specs, ctx) {
         if (button) button.disabled = false;
         return null;
       }
-      if (data.inviteUrl && navigator.clipboard && navigator.clipboard.writeText) {
-        try { await navigator.clipboard.writeText(data.inviteUrl); } catch (e) {}
-      }
-      setStatus("Invite ready for " + data.email + ". Link copied when possible.", true);
       await load();
+      setStatus(data.delivery === "sent" ? "Invitation sent to " + data.email + "." :
+        (data.delivery === "manual" ? "Email is not configured." : "Email delivery failed.") + " Use Copy link to share the invitation.", data.delivery !== "failed");
       return data;
     } catch (e) {
       setStatus("Invite failed.", false);
@@ -965,18 +1057,60 @@ function admin(specs, ctx) {
     var sub = document.createElement("p");
     sub.className = "g-admin-sub";
     if (person.status === "waitlist") sub.textContent = "Joined " + when(person.waitlistedAt);
-    else if (person.status === "invited") sub.textContent = (person.inviteUrl || "Invite pending") + (person.invitedAt ? " · " + when(person.invitedAt) : "");
-    else sub.textContent = "Active since " + when(person.userAt);
+    else if (person.status === "invited") sub.textContent = "Invited " + when(person.invitedAt);
+    else sub.textContent = "Joined " + when(person.userAt);
+    if (person.expires) sub.textContent += " · Access through " + person.expires + " UTC";
     meta.appendChild(sub);
     li.appendChild(meta);
 
     var actions = document.createElement("div");
     actions.className = "g-admin-actions";
+    function accessButton(action, name, date) {
+      var button = document.createElement("button");
+      button.type = "button";
+      button.className = "g-admin-secondary";
+      button.textContent = name;
+      button.addEventListener("click", async function () {
+        if ((action === "suspend" || action === "cancel") && !confirm(name + " for " + person.email + "?")) return;
+        button.disabled = true;
+        try {
+          var res = await fetch("/api/admin/access", {
+            method: "POST", headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ email: person.email, action: action, expires: date && date.value })
+          });
+          var data = await res.json();
+          if (!res.ok) throw new Error(data.error || "Could not change access.");
+          await load();
+          setStatus("Updated access for " + person.email + ".", true);
+        } catch (error) { setStatus(error.message, false); }
+        finally { button.disabled = false; }
+      });
+      actions.appendChild(button);
+    }
+    var date = document.createElement("input");
+    if (!person.admin) {
+      var dateLabel = document.createElement("label");
+      dateLabel.textContent = "Access through (UTC)";
+      date.type = "date";
+      date.min = expiry.min;
+      date.value = person.expires || "";
+      date.setAttribute("aria-label", "Last access date (UTC) for " + person.email);
+      dateLabel.appendChild(date);
+      actions.appendChild(dateLabel);
+      if (person.status === "invited") accessButton("cancel", "Cancel invite");
+      else if (person.status !== "waitlist") {
+        accessButton("expiry", "Save date", date);
+        if (person.status === "suspended") accessButton("restore", "Restore");
+        else accessButton("suspend", "Suspend");
+      }
+    }
     if (person.status === "waitlist" || person.status === "invited") {
       var approve = document.createElement("button");
       approve.type = "button";
       approve.textContent = person.status === "invited" ? "Re-invite" : "Approve";
-      approve.addEventListener("click", function () { invite(person.email, approve); });
+      approve.addEventListener("click", function () {
+        if (date.reportValidity()) invite(person.email, approve, date.value);
+      });
       actions.appendChild(approve);
     }
     if (person.status === "invited" && person.inviteUrl) {
@@ -1026,9 +1160,10 @@ function admin(specs, ctx) {
     var email = emailInput.value.trim();
     if (!email) return;
     var button = form.querySelector("button");
-    var data = await invite(email, button);
+    var data = await invite(email, button, expiry.value);
     if (data) {
       emailInput.value = "";
+      expiry.value = "";
       button.disabled = false;
     }
   });
@@ -1048,11 +1183,19 @@ function admin(specs, ctx) {
   <form id="admin-add" class="g-admin-add">
     <label class="g-sr" for="admin-email">Email to invite</label>
     <input id="admin-email" type="email" name="email" required autocomplete="email" inputmode="email" placeholder="someone@studio.com">
+    <label>Access through (UTC) <input type="date" id="admin-expiry"></label>
     <button type="submit">Invite</button>
   </form>
+  <p class="g-admin-sub">Leave the date blank for ongoing access. Invite links last 14 days. To renew an expired account, save a new date or clear it.</p>
   <p class="g-status" id="admin-status" role="status"></p>
   <p class="g-admin-empty" id="admin-empty" hidden>No one on the list yet.</p>
   <ul class="g-admin-list" id="admin-list"></ul>
+  <details id="admin-inbox" class="g-inbox">
+    <summary>Component feedback</summary>
+    <div id="admin-notes"></div>
+    <p id="inbox-status" role="status"></p>
+    <button type="button" id="admin-more" hidden>Load more</button>
+  </details>
 </section>
 ${footer}`,
     scripts,
